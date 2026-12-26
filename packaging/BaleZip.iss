@@ -2,6 +2,7 @@
 ; Built in GitHub Actions on tag push (v*). Pure ASCII + CRLF.
 
 #define MyAppName "BaleZip"
+#define MyAppId "{{14F4B645-FE7E-4384-B6E8-85E95EC079FB}"
 #ifndef MyAppVersion
   #define MyAppVersion "1.0.0"
 #endif
@@ -10,7 +11,7 @@
 #define PublishDir "..\publish"
 
 [Setup]
-AppId={{14F4B645-FE7E-4384-B6E8-85E95EC079FB}
+AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -50,3 +51,4 @@ Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\BaleZip.exe"; IconFilename: "{app}\Assets\BaleZip.ico"; Comment: "BaleZip - clean, ad-free archive tool"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\BaleZip.exe"; IconFilename: "{app}\Assets\BaleZip.ico"; Tasks: desktopicon
+Name: "{autoprograms}\Uninstall BaleZip"; Filename: "{app}\BaleZip.exe"; Parameters: "--uninstall"; IconFilename: "{app}\Assets\BaleZip.ico"; Comment: "Remove BaleZip cleanly"

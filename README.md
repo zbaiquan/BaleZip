@@ -15,6 +15,7 @@
 | `BaleZip-<版本>-Portable.zip` | 解压后双击文件夹里的 `BaleZip.exe`，不写注册表、不留开始菜单项 |
 
 全自包含：自带 .NET 10 桌面运行时与 Windows App SDK 组件，换台 Windows 11 机器也能直接跑。
+安装版开始菜单有「Uninstall BaleZip」：中文图形界面一键卸载，自动清理程序文件、快捷方式、卸载信息与临时文件。
 
 ## 能做什么
 
@@ -32,7 +33,8 @@
 BaleZip/
 ├── README.md                 项目首页
 ├── docs/                     项目文档（大纲、使用说明、架构、开发环境、变更记录）
-├── src/                      WinUI 3 工程（BaleZip.csproj、界面、SevenZipRunner.cs）
+├── src/                      WinUI 3 工程（BaleZip.csproj、主界面、卸载界面、SevenZipRunner.cs）
+│   ├── UninstallWindow.xaml 友好卸载 UI（`BaleZip.exe --uninstall`）
 │   ├── Assets/BaleZip.ico    程序图标（10 种尺寸）
 │   └── tools/7z.dll          7-Zip 26.06 官方原生库（LGPL，可替换）
 ├── packaging/                Inno Setup 安装脚本、安装图标、简体中文语言文件、便携说明

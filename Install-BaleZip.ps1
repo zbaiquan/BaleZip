@@ -73,7 +73,16 @@ $lnk.WorkingDirectory = $dest
 $lnk.Description = 'BaleZip - clean, ad-free archive tool'
 $lnk.Save()
 
-$uninstaller = Join-Path $root 'Uninstall-BaleZip.ps1'
+# Friendly UI uninstaller entry point (no console, no script to hunt for)
+$uLnk = $ws.CreateShortcut((Join-Path $sm 'Uninstall BaleZip.lnk'))
+$uLnk.TargetPath = Join-Path $dest 'BaleZip.exe'
+$uLnk.Arguments = '--uninstall'
+$uLnk.IconLocation = (Join-Path $dest 'Assets\BaleZip.ico') + ',0'
+$uLnk.WorkingDirectory = $dest
+$uLnk.Description = 'Uninstall BaleZip cleanly'
+$uLnk.Save()
+
+$uninstaller = '"' + (Join-Path $dest 'BaleZip.exe') + '" --uninstall'
 New-Item -ItemType Directory -Force -Path $unreg | Out-Null
 New-ItemProperty -Path $unreg -Name DisplayName -Value 'BaleZip' -PropertyType String -Force | Out-Null
 $fileVer = (Get-Item -LiteralPath (Join-Path $build 'BaleZip.exe')).VersionInfo.FileVersion
@@ -82,14 +91,17 @@ New-ItemProperty -Path $unreg -Name DisplayVersion -Value $fileVer -PropertyType
 New-ItemProperty -Path $unreg -Name Publisher -Value 'BaleZip' -PropertyType String -Force | Out-Null
 New-ItemProperty -Path $unreg -Name InstallLocation -Value $dest -PropertyType String -Force | Out-Null
 New-ItemProperty -Path $unreg -Name DisplayIcon -Value (Join-Path $dest 'Assets\BaleZip.ico') -PropertyType String -Force | Out-Null
-New-ItemProperty -Path $unreg -Name UninstallString -Value ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $uninstaller + '" -Scope ' + $Scope) -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $unreg -Name UninstallString -Value $uninstaller -PropertyType String -Force | Out-Null
 
 if ($Scope -eq 'Machine') {
-    # Avoid two identical "BaleZip" entries in the current user's Start Menu
-    $userLnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\BaleZip.lnk'
-    if (Test-Path -LiteralPath $userLnk) {
-        Remove-Item -LiteralPath $userLnk -Force
-        Write-Host 'Removed duplicate user-level Start Menu shortcut.' -ForegroundColor Yellow
+    # Avoid two identical entries in the current user's Start Menu
+    $userSm = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+    foreach ($name in @('BaleZip.lnk', 'Uninstall BaleZip.lnk')) {
+        $userLnk = Join-Path $userSm $name
+        if (Test-Path -LiteralPath $userLnk) {
+            Remove-Item -LiteralPath $userLnk -Force
+            Write-Host "Removed duplicate user-level shortcut: $name" -ForegroundColor Yellow
+        }
     }
 }
 

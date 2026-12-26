@@ -24,7 +24,10 @@ public partial class App : Application
             return;
         }
 
-        _window = new MainWindow();
+        _window = Environment.GetCommandLineArgs().Any(a =>
+            a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase))
+            ? new UninstallWindow()
+            : new MainWindow();
         _window.Activate();
 
         // 标题栏与任务栏使用专属图标
@@ -37,10 +40,14 @@ public partial class App : Application
 
         // 直接用物理像素设置窗口尺寸，避开 AppWindow.Resize 在高 DPI 下的换算偏差
         var hwnd = WindowNative.GetWindowHandle(_window);
-        SetWindowPos(hwnd, IntPtr.Zero, 100, 80, 1900, 1200, 0x0004 /* SWP_NOZORDER */);
+        if (_window is UninstallWindow)
+            SetWindowPos(hwnd, IntPtr.Zero, 100, 80, 960, 760, 0x0004 /* SWP_NOZORDER */);
+        else
+            SetWindowPos(hwnd, IntPtr.Zero, 100, 80, 1900, 1200, 0x0004 /* SWP_NOZORDER */);
 
-        if (Environment.GetCommandLineArgs().Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase)))
-            _ = ((MainWindow)_window).RunDemoAsync();
+        if (_window is MainWindow main &&
+            Environment.GetCommandLineArgs().Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase)))
+            _ = main.RunDemoAsync();
     }
 
     private static async Task RunSelfTestAsync()

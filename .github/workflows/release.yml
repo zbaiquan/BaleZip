@@ -74,7 +74,7 @@ jobs:
           foreach ($doc in @('LICENSE-7zip.txt', 'LICENSE-SevenZipSharp.txt', 'THIRD-PARTY-NOTICES.md')) {
             Copy-Item $doc 'publish\' -Force
           }
-          foreach ($required in @('App.xbf', 'MainWindow.xbf', 'BaleZip.pri', 'BaleZip.exe', 'SevenZipSharp.dll', 'coreclr.dll', 'hostfxr.dll', 'Microsoft.ui.xaml.dll', 'tools\7z.dll', 'Assets\BaleZip.ico', 'LICENSE-7zip.txt', 'THIRD-PARTY-NOTICES.md')) {
+          foreach ($required in @('App.xbf', 'MainWindow.xbf', 'UninstallWindow.xbf', 'BaleZip.pri', 'BaleZip.exe', 'SevenZipSharp.dll', 'coreclr.dll', 'hostfxr.dll', 'Microsoft.ui.xaml.dll', 'tools\7z.dll', 'Assets\BaleZip.ico', 'LICENSE-7zip.txt', 'THIRD-PARTY-NOTICES.md')) {
             if (-not (Test-Path (Join-Path 'publish' $required))) { throw "Missing required artifact: $required" }
           }
           if (Test-Path 'publish\7z.exe') { throw '7z.exe must not be shipped anymore' }
@@ -98,6 +98,12 @@ jobs:
           if ($p.HasExited) { throw "BaleZip exited immediately with code $($p.ExitCode)" }
           Stop-Process -Id $p.Id -Force
           Write-Output 'Smoke test OK: self-contained GUI stayed alive.'
+          # Uninstall UI must also start with its XAML resources intact.
+          $up = Start-Process -FilePath $exe -WorkingDirectory $wd -ArgumentList '--uninstall' -PassThru
+          Start-Sleep -Seconds 5
+          if ($up.HasExited) { throw "BaleZip uninstall UI exited immediately with code $($up.ExitCode)" }
+          Stop-Process -Id $up.Id -Force
+          Write-Output 'Smoke test OK: uninstall UI started.'
 
       - name: Pack portable zip
         shell: pwsh
@@ -139,7 +145,8 @@ jobs:
 
             **能力**：ZIP / 7z / TAR / GZ / XZ / 分卷、AES 密码、CRC 校验、中文路径、拖拽、明暗主题；
             双击列表条目或点「预览」可在窗口内看文本 / 代码 / 图片，也能一键交给系统默认软件打开。
-            不支持创建 RAR。
+            安装版开始菜单有「Uninstall BaleZip」：中文图形界面一键卸载，自动清理程序文件、快捷方式、
+            卸载信息与临时文件，全程无控制台黑框。不支持创建 RAR。
 
             第三方许可见 `LICENSE-7zip.txt`、`LICENSE-SevenZipSharp.txt`、`THIRD-PARTY-NOTICES.md`。
             便携包内 `启动说明.txt` 有简短用法；安装版开始菜单与桌面图标直达主程序。
