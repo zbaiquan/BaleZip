@@ -199,7 +199,7 @@ public:
         *pguidCommandName = kCommandGuids[_id < 6 ? _id : 0];
         return S_OK;
     }
-    STDMETHODIMP GetState(IShellItemArray*, BOOL, EXPLORERCOMMANDSTATE* pCmdState) override
+    STDMETHODIMP GetState(IShellItemArray*, BOOL, EXPCMDSTATE* pCmdState) override
     {
         if (!pCmdState) return E_POINTER;
         *pCmdState = ECS_ENABLED;
@@ -209,7 +209,7 @@ public:
     {
         return LaunchBaleZip(_id, items);
     }
-    STDMETHODIMP GetFlags(EXPLORERCOMMANDFLAGS* pFlags) override
+    STDMETHODIMP GetFlags(EXPCMDFLAGS* pFlags) override
     {
         if (!pFlags) return E_POINTER;
         *pFlags = _id == 0 ? ECF_HASSUBCOMMANDS : ECF_DEFAULT;
