@@ -42,8 +42,9 @@
                         ToolTipService.ToolTip="查看选中文件内容，也可直接双击列表条目" />
                 <Button x:Name="TestButton" Content="完整性测试"
                         IsEnabled="False" Click="OnTestClick" />
-                <Button x:Name="PasswordButton" Content="密码" IsEnabled="False"
-                        Click="OnPasswordClick" ToolTipService.ToolTip="更换或清除当前压缩包密码" />
+                <Button x:Name="PasswordButton" Content="解压密码" IsEnabled="False"
+                        Click="OnPasswordClick"
+                        ToolTipService.ToolTip="为当前压缩包指定读取用的密码，仅本次会话有效，不会修改压缩包" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8"
                         HorizontalAlignment="Right" VerticalAlignment="Center">

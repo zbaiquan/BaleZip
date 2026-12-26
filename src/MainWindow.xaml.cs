@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
     private string _filter = "全部文件";
     private string? _currentArchive;
     private string? _currentPassword;
+    private bool _currentArchiveEncrypted;
     private bool _busy;
 
     private static readonly string[] ArchiveExtensions =
@@ -39,6 +40,7 @@ public sealed partial class MainWindow : Window
         ArchiveList.ItemsSource = _recentArchives;
         StatusRight.Text = "就绪";
         KernelText.Text = "内核：7-Zip SDK 26.06 · 进程内";
+        UpdatePasswordButton();
         Closed += (_, _) => CleanPreviewDir();
     }
 
@@ -74,11 +76,24 @@ public sealed partial class MainWindow : Window
         TestButton.IsEnabled = !value && _currentArchive is not null;
         PasswordButton.IsEnabled = !value && _currentArchive is not null;
         StatusRight.Text = status;
+        UpdatePasswordButton();
         if (!value)
         {
             Progress.Visibility = Visibility.Collapsed;
             StatusText.Text = _currentArchive is null ? "就绪" : $"{_visibleFiles.Count} 项";
         }
+    }
+
+    /// <summary>
+    /// 让「解压密码」的状态一眼可见：只影响本次会话的读取密码，绝不会改动压缩包。
+    /// </summary>
+    private void UpdatePasswordButton()
+    {
+        var hasPassword = !string.IsNullOrEmpty(_currentPassword);
+        PasswordButton.Content = hasPassword ? "解压密码 ✓" : "解压密码";
+        ToolTipService.SetToolTip(PasswordButton, hasPassword
+            ? "已指定解压密码（仅本次会话有效，不会修改压缩包）；点击可更换或清除"
+            : "为当前压缩包指定读取用的密码，仅本次会话有效，不会修改压缩包");
     }
 
     public async Task OpenArchiveAsync(string path, string? password = null)
@@ -116,6 +131,7 @@ public sealed partial class MainWindow : Window
 
             _currentArchive = path;
             _currentPassword = pass;
+            _currentArchiveEncrypted = entries.Any(e => e.Encrypted);
             _allFiles.Clear();
             foreach (var e in entries) _allFiles.Add(new ArchiveFileItem(e));
 
@@ -130,10 +146,9 @@ public sealed partial class MainWindow : Window
             ArchiveTitle.Text = Path.GetFileName(path);
             ArchivePath.Text = path;
             var total = entries.Sum(e => e.Size);
-            var encrypted = entries.Any(e => e.Encrypted);
             ArchiveMeta.Text = $"{entries.Count} 项 · {SevenZipRunner.FormatSize(total)}" +
                                (result.PackedSize > 0 ? $" · 压缩后 {SevenZipRunner.FormatSize(result.PackedSize)}" : "") +
-                               (encrypted ? " · 已加密" : "");
+                               (_currentArchiveEncrypted ? " · 已加密" : "");
 
             ApplyFilter();
             SetBusy(false, "已打开");
@@ -863,9 +878,42 @@ public sealed partial class MainWindow : Window
     private async void OnPasswordClick(object sender, RoutedEventArgs e)
     {
         if (_currentArchive is null || _busy) return;
-        var ask = await AskPasswordAsync("设置当前压缩包密码", "用于后续解压与完整性测试，留空则清除。", false);
+
+        var message = "用于解压、完整性测试与内容预览；仅本次会话有效，不会修改压缩包。留空则清除已指定的密码。";
+        if (!_currentArchiveEncrypted)
+            message += "\n\n当前压缩包未加密，输入的密码不会生效。";
+
+        var ask = await AskPasswordAsync("输入解压密码", message, false);
         if (!ask.Ok) return;
-        _currentPassword = string.IsNullOrEmpty(ask.Password) ? null : ask.Password;
+
+        var candidate = string.IsNullOrEmpty(ask.Password) ? null : ask.Password;
+        if (candidate is null || !_currentArchiveEncrypted)
+        {
+            // 留空 = 清除；未加密的包不保存无效密码，避免按钮状态与提示自相矛盾
+            var hadPassword = !string.IsNullOrEmpty(_currentPassword);
+            _currentPassword = null;
+            UpdatePasswordButton();
+            StatusRight.Text = hadPassword ? "已清除解压密码" : "未指定解压密码";
+            return;
+        }
+
+        SetBusy(true, "校验密码…");
+        bool ok;
+        try { ok = (await SevenZipRunner.ListAsync(_currentArchive, candidate)).Success; }
+        catch (Exception ex)
+        {
+            SetBusy(false, "出错");
+            await ShowErrorAsync("校验失败", ex.Message);
+            return;
+        }
+        SetBusy(false, "就绪");
+        if (!ok)
+        {
+            await ShowErrorAsync("密码不正确", "解压密码未变更，请重新输入。");
+            return;
+        }
+
+        _currentPassword = candidate;
         await OpenArchiveAsync(_currentArchive, _currentPassword);
     }
 
