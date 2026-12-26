@@ -1098,7 +1098,7 @@ public sealed partial class MainWindow : Window
             Directory.CreateDirectory(dir);
             var src = Path.Combine(dir, "示例文件");
             Directory.CreateDirectory(src);
-            await File.WriteAllTextAsync(Path.Combine(src, "封面说明.txt"), "BaleZip 示例 · 小肥鱼 🐳", Encoding.UTF8);
+            await File.WriteAllTextAsync(Path.Combine(src, "封面说明.txt"), "BaleZip 示例素材包", Encoding.UTF8);
             await File.WriteAllTextAsync(Path.Combine(src, "配色规范.css"), "body { color: #2563eb; }", Encoding.UTF8);
             await File.WriteAllTextAsync(Path.Combine(src, "preview.js"), "console.log('BaleZip');", Encoding.UTF8);
             await File.WriteAllTextAsync(Path.Combine(src, "授权说明.md"), "# BaleZip\n无广告 · 无联网", Encoding.UTF8);

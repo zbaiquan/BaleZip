@@ -340,7 +340,8 @@ public static class SevenZipRunner
             var cnDir = Path.Combine(root, "中文测试目录");
             Directory.CreateDirectory(cnDir);
             var srcFile = Path.Combine(cnDir, "你好 世界.txt");
-            await File.WriteAllTextAsync(srcFile, "小肥鱼压缩内核自检 🐳\nBaleZip + 7-Zip SDK AES-256 分卷测试", Encoding.UTF8);
+            const string payload = "BaleZip 压缩内核自检\nBaleZip + 7-Zip SDK AES-256 分卷测试";
+            await File.WriteAllTextAsync(srcFile, payload, Encoding.UTF8);
             var archive = Path.Combine(root, "测试 压缩包.7z");
 
             var created = await CreateAsync(new CreateOptions(
@@ -363,7 +364,7 @@ public static class SevenZipRunner
             var restored = Path.Combine(outDir, "你好 世界.txt");
             log.AppendLine($"restored: {File.Exists(restored)}");
             if (File.Exists(restored))
-                log.AppendLine($"content-match: {(await File.ReadAllTextAsync(restored, Encoding.UTF8)).Contains("小肥鱼")}");
+                log.AppendLine($"content-match: {(await File.ReadAllTextAsync(restored, Encoding.UTF8)) == payload}");
 
             var listed = await ListAsync(firstVolume, "P@ssw0rd!");
             log.AppendLine($"list: count={listed.Entries.Count} first={(listed.Entries.Count > 0 ? listed.Entries[0].Path : "none")}");
