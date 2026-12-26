@@ -74,6 +74,9 @@ jobs:
       - name: Build fully self-contained WinUI 3 app
         shell: pwsh
         run: |
+          # ilammy/msvc-dev-cmd persists Platform=x64 into every later step; MSBuild then
+          # emits to src\bin\x64\Release\... and breaks the fixed publish path below.
+          $env:Platform = $null
           dotnet restore "src/BaleZip.csproj" -r win-x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet build "src/BaleZip.csproj" -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:Version=${{ steps.ver.outputs.version }} --no-restore
