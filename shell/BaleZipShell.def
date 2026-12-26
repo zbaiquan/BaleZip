@@ -1,0 +1,6 @@
+LIBRARY BaleZipShell
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow
+    DllRegisterServer
+    DllUnregisterServer

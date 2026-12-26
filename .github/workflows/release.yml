@@ -55,6 +55,22 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build shell extension (IExplorerCommand COM DLL)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path publish | Out-Null
+          cl /nologo /c /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE /O2 /W3 /Fo:shell\BaleZipShell.obj shell\BaleZipShell.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          link /nologo /DLL /DEF:shell\BaleZipShell.def /MACHINE:X64 /OUT:publish\BaleZipShell.dll shell\BaleZipShell.obj ole32.lib shell32.lib uuid.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exports = & dumpbin /exports publish\BaleZipShell.dll
+          if (-not ($exports -match 'DllGetClassObject')) { throw 'Shell extension exports missing' }
+          Write-Output 'Shell extension built: BaleZipShell.dll'
+
       - name: Build fully self-contained WinUI 3 app
         shell: pwsh
         run: |
@@ -74,7 +90,7 @@ jobs:
           foreach ($doc in @('LICENSE-7zip.txt', 'LICENSE-SevenZipSharp.txt', 'THIRD-PARTY-NOTICES.md')) {
             Copy-Item $doc 'publish\' -Force
           }
-          foreach ($required in @('App.xbf', 'MainWindow.xbf', 'UninstallWindow.xbf', 'BaleZip.pri', 'BaleZip.exe', 'SevenZipSharp.dll', 'coreclr.dll', 'hostfxr.dll', 'Microsoft.ui.xaml.dll', 'tools\7z.dll', 'Assets\BaleZip.ico', 'LICENSE-7zip.txt', 'THIRD-PARTY-NOTICES.md')) {
+          foreach ($required in @('App.xbf', 'MainWindow.xbf', 'UninstallWindow.xbf', 'BaleZip.pri', 'BaleZip.exe', 'SevenZipSharp.dll', 'coreclr.dll', 'hostfxr.dll', 'Microsoft.ui.xaml.dll', 'tools\7z.dll', 'Assets\BaleZip.ico', 'BaleZipShell.dll', 'LICENSE-7zip.txt', 'THIRD-PARTY-NOTICES.md')) {
             if (-not (Test-Path (Join-Path 'publish' $required))) { throw "Missing required artifact: $required" }
           }
           if (Test-Path 'publish\7z.exe') { throw '7z.exe must not be shipped anymore' }
@@ -116,6 +132,25 @@ jobs:
           if ($op.HasExited) { throw 'BaleZip exited immediately when opened with an archive path' }
           Stop-Process -Id $op.Id -Force
           Write-Output 'Smoke test OK: command-line archive open started.'
+          # Right-click quick compress verb: two files must become one real, readable ZIP.
+          $qdir = Join-Path $env:TEMP 'BaleZip_quick_smoke'
+          Remove-Item $qdir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $qdir | Out-Null
+          $qa = Join-Path $qdir 'a.txt'
+          $qb = Join-Path $qdir 'b.txt'
+          Set-Content -LiteralPath $qa -Value 'one'
+          Set-Content -LiteralPath $qb -Value 'two'
+          $qargs = '--compress-zip "' + $qa + '" "' + $qb + '"'
+          $qp = Start-Process -FilePath $exe -WorkingDirectory $wd -ArgumentList $qargs -PassThru
+          Start-Sleep -Seconds 10
+          $qzip = Join-Path $qdir 'BaleZip_quick_smoke.zip'
+          if (-not (Test-Path -LiteralPath $qzip)) { throw 'Quick-compress verb did not produce an archive' }
+          Stop-Process -Id $qp.Id -Force
+          $qv = Join-Path $env:TEMP 'BaleZip_quick_smoke_verify'
+          Remove-Item $qv -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -LiteralPath $qzip -DestinationPath $qv -Force
+          if (-not (Test-Path (Join-Path $qv 'a.txt')) -or -not (Test-Path (Join-Path $qv 'b.txt'))) { throw 'Quick-compress archive content is wrong' }
+          Write-Output 'Smoke test OK: quick-compress verb produced a valid ZIP.'
 
       - name: Pack portable zip
         shell: pwsh
@@ -161,7 +196,10 @@ jobs:
             完成后一键打开目标文件夹；双击列表条目或点「预览」可在窗口内看文本 / 代码 / 图片，
             也能一键交给系统默认软件打开。
             安装版开始菜单有「Uninstall BaleZip」：中文图形界面一键卸载，自动清理程序文件、快捷方式、
-            卸载信息与临时文件，全程无控制台黑框。不支持创建 RAR。
+            卸载信息与临时文件，全程无控制台黑框。
+            **右键菜单**（安装版）：资源管理器「显示更多选项」里选中文件 / 文件夹 → BaleZip 分组，
+            提供压缩为"所在文件夹名.zip"/".7z"、压缩为独立的压缩包、新建压缩包、校验和信息五项，
+            与 同类压缩软件 同级对齐；注册项随卸载自动清除，可逆。不支持创建 RAR。
 
             第三方许可见 `LICENSE-7zip.txt`、`LICENSE-SevenZipSharp.txt`、`THIRD-PARTY-NOTICES.md`。
             便携包内 `启动说明.txt` 有简短用法；安装版开始菜单与桌面图标直达主程序。

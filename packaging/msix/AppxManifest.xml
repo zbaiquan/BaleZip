@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Stage B draft: MSIX sparse package that gives BaleZip "package identity" so the
+  IExplorerCommand in shell\BaleZipShell.dll can appear in the Windows 11 TOP-LEVEL
+  context menu (the same position as 同类压缩软件). Not registered by default.
+
+  Requires a signed manifest:
+    * Developer Mode ON (local-only, unsigned manifest accepted), or
+    * a code-signing certificate whose Subject matches /Publisher below.
+  Build/register with packaging\msix\Register-BaleZipMenu.ps1 (manual, never automatic).
+  See docs\一级菜单与包身份.md for details and the exact risks.
+
+  Publisher MUST equal the Subject of the signing certificate. The registration
+  script accepts -Publisher and rewrites this value before calling MakeAppx.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 com desktop4 desktop5 rescap">
+
+  <Identity Name="BaleZip.ShellExtension"
+             Publisher="CN=BaleZip"
+             Version="1.0.0.0"
+             ProcessorArchitecture="x64" />
+
+  <Properties>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+    <DisplayName>BaleZip Shell Extension</DisplayName>
+    <PublisherDisplayName>BaleZip</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="zh-CN" />
+  </Resources>
+
+  <Applications>
+    <Application Id="BaleZip"
+                 Executable="BaleZip.exe"
+                 uap10:TrustLevel="mediumIL"
+                 uap10:RuntimeBehavior="packagedClassicApp">
+      <uap:VisualElements DisplayName="BaleZip"
+                           Square150x150Logo="Assets\Square150x150Logo.png"
+                           Square44x44Logo="Assets\Square44x44Logo.png"
+                           Description="BaleZip context menu commands"
+                           BackgroundColor="#202020" />
+      <Extensions>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="BaleZip commands">
+              <com:Class Id="{D72168A8-2870-49C3-B201-1A0679FD53D6}"
+                         Path="BaleZipShell.dll"
+                         ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="BaleZip" Clsid="{D72168A8-2870-49C3-B201-1A0679FD53D6}" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="BaleZip" Clsid="{D72168A8-2870-49C3-B201-1A0679FD53D6}" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+</Package>

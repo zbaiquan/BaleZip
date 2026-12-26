@@ -48,7 +48,20 @@ public partial class App : Application
         if (_window is MainWindow main)
         {
             var cli = Environment.GetCommandLineArgs();
-            if (cli.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase)))
+            var verbs = new[]
+            {
+                "--compress-zip", "--compress-7z", "--compress-each", "--new-archive", "--checksum"
+            };
+            var verb = cli.Skip(1).FirstOrDefault(a =>
+                verbs.Contains(a, StringComparer.OrdinalIgnoreCase));
+            // 右键 shell 扩展把选中的文件 / 文件夹逐个以引号路径传入。
+            var paths = cli.Skip(1)
+                .Where(a => !a.StartsWith("--", StringComparison.Ordinal))
+                .Where(a => File.Exists(a) || Directory.Exists(a))
+                .ToList();
+            if (verb is not null)
+                _ = main.RunShellCommandAsync(verb.ToLowerInvariant(), paths);
+            else if (cli.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase)))
                 _ = main.RunDemoAsync();
             else
             {

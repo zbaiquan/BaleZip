@@ -432,6 +432,141 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// 右键菜单 / 命令行动词入口（对齐 同类压缩软件 的快速操作），不弹文件选择器。
+    /// --compress-zip / --compress-7z：全部选中项打成一个「所在文件夹名.zip / .7z」
+    /// --compress-each：每个选中项各自打成一个「名字.zip」
+    /// --new-archive：打开新建压缩包对话框并预填选中项
+    /// --checksum：显示压缩包的校验和信息
+    /// </summary>
+    public async Task RunShellCommandAsync(string verb, IReadOnlyList<string> paths)
+    {
+        switch (verb)
+        {
+            case "--compress-zip":
+            case "--compress-7z":
+                await QuickCompressAsync(paths, verb == "--compress-zip" ? "zip" : "7z", false);
+                break;
+            case "--compress-each":
+                await QuickCompressAsync(paths, "zip", true);
+                break;
+            case "--new-archive":
+                await CreateArchiveAsync(paths, SuggestArchiveName(paths));
+                break;
+            case "--checksum":
+                if (paths.Count > 0) await ShowArchiveInfoAsync(paths[0]);
+                break;
+        }
+    }
+
+    private static string SuggestArchiveName(IReadOnlyList<string> inputs)
+    {
+        if (inputs.Count == 0) return "新建压缩包";
+        var first = inputs[0];
+        var name = Path.GetFileNameWithoutExtension(first.TrimEnd(Path.DirectorySeparatorChar));
+        return string.IsNullOrEmpty(name)
+            ? new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(first))!).Name
+            : name;
+    }
+
+    /// <summary>直接按规则生成压缩包：以所在文件夹名命名；每项独立时以各自名字命名。</summary>
+    private async Task QuickCompressAsync(IReadOnlyList<string> inputs, string format, bool each)
+    {
+        if (_busy || inputs.Count == 0) return;
+        var ext = "." + format;
+        var jobs = new List<(string Path, IReadOnlyList<string> Inputs)>();
+        if (each)
+        {
+            foreach (var p in inputs)
+            {
+                var parent = Path.GetDirectoryName(Path.GetFullPath(p))!;
+                var stem = CleanArchiveName(Path.GetFileNameWithoutExtension(p.TrimEnd(Path.DirectorySeparatorChar)));
+                jobs.Add((Path.Combine(parent, stem + ext), new[] { p }));
+            }
+        }
+        else
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(inputs[0]))!;
+            jobs.Add((Path.Combine(dir, CleanArchiveName(new DirectoryInfo(dir).Name) + ext), inputs));
+        }
+
+        var made = new List<string>();
+        foreach (var (target, ins) in jobs)
+        {
+            var archivePath = File.Exists(target) ? UniqueFile(target) : target;
+            SetBusy(true, "压缩中…");
+            try
+            {
+                var result = await SevenZipRunner.CreateAsync(
+                    new CreateOptions(archivePath, ins, format, 5, null, null),
+                    MakeProgress("压缩"), CancellationToken.None);
+                // 先复位 busy 再弹任何对话框，避免「压缩完成」与进度条并存。
+                SetBusy(false, result.Success ? "压缩完成" : "压缩失败");
+                if (!result.Success)
+                {
+                    await ShowErrorAsync("压缩失败", result.FriendlyError ?? "未知错误");
+                    return;
+                }
+                made.Add(archivePath);
+            }
+            catch (Exception ex)
+            {
+                SetBusy(false, "出错");
+                await ShowErrorAsync("压缩失败", ex.Message);
+                return;
+            }
+        }
+
+        var done = new ContentDialog
+        {
+            Title = "压缩完成",
+            Content = "已生成：\n" + string.Join("\n", made),
+            CloseButtonText = "好",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = RootGrid.XamlRoot
+        };
+        if (made.Count == 1) done.PrimaryButtonText = "打开压缩包";
+        var choice = await done.ShowAsync();
+        if (made.Count == 1 && choice == ContentDialogResult.Primary)
+            await OpenArchiveAsync(made[0]);
+    }
+
+    /// <summary>校验和信息：包信息 + CRC 完整性，随后顺带打开列包。</summary>
+    private async Task ShowArchiveInfoAsync(string path)
+    {
+        if (!IsArchivePath(path))
+        {
+            await ShowErrorAsync("校验和信息", "请选择压缩包文件。");
+            return;
+        }
+        SetBusy(true, "读取校验信息…");
+        try
+        {
+            var list = await SevenZipRunner.ListAsync(path, null);
+            SetBusy(false, list.Success ? "校验信息" : "读取失败");
+            if (!list.Success)
+            {
+                await ShowErrorAsync("校验和信息", list.FriendlyError ?? "无法读取压缩包");
+                return;
+            }
+            var test = await SevenZipRunner.TestAsync(path, null);
+            var files = list.Entries.Count(e => !e.IsFolder);
+            var folders = list.Entries.Count(e => e.IsFolder);
+            var info = $"压缩包：{Path.GetFileName(path)}\n位置：{path}\n\n" +
+                       $"条目：{files} 个文件 / {folders} 个文件夹\n" +
+                       $"原始大小：{SevenZipRunner.FormatSize(list.Entries.Sum(e => e.Size))}\n" +
+                       $"压缩后：{SevenZipRunner.FormatSize(list.PackedSize)}\n" +
+                       $"CRC 完整性：{(test.Success ? "通过，未发现损坏" : (test.FriendlyError ?? "发现损坏"))}";
+            await ShowInfoAsync("校验和信息", info);
+            await OpenArchiveAsync(path);
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, "出错");
+            await ShowErrorAsync("校验和信息", ex.Message);
+        }
+    }
+
     /// <summary>清理用户输入 / 拖入项推导出的名字：非法字符、超长、尾部 GUID 噪音。</summary>
     private static string CleanArchiveName(string raw)
     {

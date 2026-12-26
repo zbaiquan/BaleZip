@@ -6,6 +6,9 @@ obj/
 *.suo
 *.pdb
 *.cache
+*.obj
+*.exp
+*.lib
 
 # Local packaging outputs (CI builds in the cloud)
 publish/

@@ -1,0 +1,370 @@
+// BaleZip shell extension (A stage: Windows 11 classic "Show more options" menu).
+//
+// Implements IExplorerCommand + EnumSubCommands so Explorer shows a BaleZip
+// entry with the same five subcommands as 同类压缩软件. Registration is done by
+// Inno Setup (Software\Classes\*\shell\BaleZip -> ExplorerCommandHandler), or
+// later by an MSIX sparse package (windows.fileExplorerContextMenus).
+//
+// Build (MSVC x64):
+//   cl /nologo /c /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE /O2 /W3 /Fo:shell\BaleZipShell.obj shell\BaleZipShell.cpp
+//   link /nologo /DLL /DEF:shell\BaleZipShell.def /MACHINE:X64 /OUT:publish\BaleZipShell.dll shell\BaleZipShell.obj ole32.lib shell32.lib uuid.lib
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shobjidl_core.h>
+#include <objbase.h>
+#include <string>
+#include <vector>
+#include <new>
+#include <cstring>
+
+// {D72168A8-2870-49C3-B201-1A0679FD53D6}
+static const CLSID CLSID_BaleZipShell =
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD6 } };
+
+// Stable canonical names: 0 = parent, 1..5 = subcommands.
+static const GUID kCommandGuids[6] = {
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD6 } },
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD0 } },
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD1 } },
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD2 } },
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD3 } },
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD4 } }
+};
+
+static HINSTANCE g_hInst = nullptr;
+static volatile LONG g_dllRef = 0;
+
+static HRESULT DupString(const std::wstring& s, LPWSTR* out)
+{
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    const size_t bytes = (s.size() + 1) * sizeof(wchar_t);
+    wchar_t* p = static_cast<wchar_t*>(CoTaskMemAlloc(bytes));
+    if (!p) return E_OUTOFMEMORY;
+    memcpy(p, s.c_str(), bytes);
+    *out = p;
+    return S_OK;
+}
+
+static std::wstring ModuleDir()
+{
+    wchar_t buf[MAX_PATH] = { 0 };
+    GetModuleFileNameW(g_hInst, buf, MAX_PATH);
+    std::wstring p(buf);
+    const size_t slash = p.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? p : p.substr(0, slash);
+}
+
+static std::wstring ExePath() { return ModuleDir() + L"\\BaleZip.exe"; }
+static std::wstring IconLocation() { return ExePath() + L",0"; }
+
+// "Desktop" in 压缩为"Desktop.zip": display name of the first item's parent.
+static std::wstring FolderName(IShellItemArray* items)
+{
+    const std::wstring fallback = L"\x538b\x7f29\x6587\x4ef6"; // 压缩文件
+    if (!items) return fallback;
+    IShellItem* item = nullptr;
+    if (FAILED(items->GetItemAt(0, &item)) || !item) return fallback;
+    IShellItem* parent = nullptr;
+    if (FAILED(item->GetParent(&parent)) || !parent)
+    {
+        item->Release();
+        return fallback;
+    }
+    LPWSTR name = nullptr;
+    std::wstring out = fallback;
+    if (SUCCEEDED(parent->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) && name)
+    {
+        out = name;
+        CoTaskMemFree(name);
+    }
+    parent->Release();
+    item->Release();
+    return out;
+}
+
+static const wchar_t* VerbFor(UINT id)
+{
+    switch (id)
+    {
+        case 1: return L"--compress-zip";
+        case 2: return L"--compress-7z";
+        case 3: return L"--compress-each";
+        case 4: return L"--new-archive";
+        case 5: return L"--checksum";
+        default: return nullptr;
+    }
+}
+
+static HRESULT LaunchBaleZip(UINT id, IShellItemArray* items)
+{
+    const wchar_t* verb = VerbFor(id);
+    if (!verb) return S_OK;
+
+    std::vector<std::wstring> paths;
+    if (items)
+    {
+        IEnumShellItems* penum = nullptr;
+        if (SUCCEEDED(items->EnumItems(&penum)) && penum)
+        {
+            IShellItem* item = nullptr;
+            ULONG fetched = 0;
+            while (penum->Next(1, &item, &fetched) == S_OK && fetched == 1)
+            {
+                LPWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
+                {
+                    paths.emplace_back(path);
+                    CoTaskMemFree(path);
+                }
+                item->Release();
+                item = nullptr;
+            }
+            penum->Release();
+        }
+    }
+
+    const std::wstring exe = ExePath();
+    std::wstring cmd = L"\"" + exe + L"\" " + verb;
+    for (const auto& p : paths) cmd += L" \"" + p + L"\"";
+    if (cmd.size() >= 32000) return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+
+    STARTUPINFOW si = { 0 };
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = { 0 };
+    const std::wstring dir = ModuleDir();
+    BOOL ok = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE,
+                             0, nullptr, dir.c_str(), &si, &pi);
+    if (!ok) return HRESULT_FROM_WIN32(GetLastError());
+    if (pi.hThread) CloseHandle(pi.hThread);
+    if (pi.hProcess) CloseHandle(pi.hProcess);
+    return S_OK;
+}
+
+class CCommand : public IExplorerCommand
+{
+public:
+    explicit CCommand(UINT id) : _id(id), _ref(1) { InterlockedIncrement(&g_dllRef); }
+    ~CCommand() { InterlockedDecrement(&g_dllRef); }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IExplorerCommand))
+            *ppv = static_cast<IExplorerCommand*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&_ref); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        const ULONG r = InterlockedDecrement(&_ref);
+        if (r == 0) delete this;
+        return r;
+    }
+
+    STDMETHODIMP GetTitle(IShellItemArray* items, LPWSTR* ppszName) override
+    {
+        std::wstring title;
+        if (_id == 0) title = L"BaleZip";
+        else
+        {
+            const std::wstring folder = FolderName(items);
+            switch (_id)
+            {
+                case 1: title = L"\x538b\x7f29\x4e3a\"" + folder + L".zip\""; break;          // 压缩为
+                case 2: title = L"\x538b\x7f29\x4e3a\"" + folder + L".7z\""; break;           // 压缩为
+                case 3: title = L"\x538b\x7f29\x4e3a\x72ec\x7acb\x7684\"\x538b\x7f29\x6587\x4ef6/\x6587\x4ef6\x5939\x540d.zip\""; break; // 压缩为独立的"压缩文件/文件夹名.zip"
+                case 4: title = L"\x65b0\x5efa\x538b\x7f29\x5305 (BaleZip)..."; break;       // 新建压缩包
+                case 5: title = L"\x6821\x9a8c\x548c\x4fe1\x606f..."; break;               // 校验和信息
+                default: title = L"BaleZip"; break;
+            }
+        }
+        return DupString(title, ppszName);
+    }
+    STDMETHODIMP GetIcon(IShellItemArray*, LPWSTR* ppszIcon) override
+    {
+        return DupString(IconLocation(), ppszIcon);
+    }
+    STDMETHODIMP GetToolTip(IShellItemArray*, LPWSTR* ppszInfotip) override
+    {
+        return DupString(L"BaleZip", ppszInfotip);
+    }
+    STDMETHODIMP GetCanonicalName(GUID* pguidCommandName) override
+    {
+        if (!pguidCommandName) return E_POINTER;
+        *pguidCommandName = kCommandGuids[_id < 6 ? _id : 0];
+        return S_OK;
+    }
+    STDMETHODIMP GetState(IShellItemArray*, BOOL, EXPLORERCOMMANDSTATE* pCmdState) override
+    {
+        if (!pCmdState) return E_POINTER;
+        *pCmdState = ECS_ENABLED;
+        return S_OK;
+    }
+    STDMETHODIMP Invoke(IShellItemArray* items, IBindCtx*) override
+    {
+        return LaunchBaleZip(_id, items);
+    }
+    STDMETHODIMP GetFlags(EXPLORERCOMMANDFLAGS* pFlags) override
+    {
+        if (!pFlags) return E_POINTER;
+        *pFlags = _id == 0 ? ECF_HASSUBCOMMANDS : ECF_DEFAULT;
+        return S_OK;
+    }
+    STDMETHODIMP EnumSubCommands(IEnumExplorerCommand** ppEnum) override;
+
+private:
+    UINT _id;
+    volatile LONG _ref;
+};
+
+class CEnumCommands : public IEnumExplorerCommand
+{
+public:
+    CEnumCommands() : _index(0), _ref(1) { InterlockedIncrement(&g_dllRef); }
+    ~CEnumCommands() { InterlockedDecrement(&g_dllRef); }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IEnumExplorerCommand))
+            *ppv = static_cast<IEnumExplorerCommand*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&_ref); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        const ULONG r = InterlockedDecrement(&_ref);
+        if (r == 0) delete this;
+        return r;
+    }
+
+    STDMETHODIMP Next(ULONG celt, IExplorerCommand** pUICommand, ULONG* pceltFetched) override
+    {
+        if (!pUICommand) return E_POINTER;
+        ULONG fetched = 0;
+        while (fetched < celt && _index < 5)
+        {
+            CCommand* c = new (std::nothrow) CCommand(_index + 1);
+            if (!c) { if (pceltFetched) *pceltFetched = fetched; return E_OUTOFMEMORY; }
+            pUICommand[fetched] = static_cast<IExplorerCommand*>(c);
+            ++_index;
+            ++fetched;
+        }
+        if (pceltFetched) *pceltFetched = fetched;
+        return fetched == celt ? S_OK : S_FALSE;
+    }
+    STDMETHODIMP Skip(ULONG celt) override
+    {
+        _index = (_index + celt > 5) ? 5 : _index + celt;
+        return _index >= 5 ? S_FALSE : S_OK;
+    }
+    STDMETHODIMP Reset() override { _index = 0; return S_OK; }
+    STDMETHODIMP Clone(IEnumExplorerCommand** ppEnum) override
+    {
+        if (!ppEnum) return E_POINTER;
+        CEnumCommands* c = new (std::nothrow) CEnumCommands();
+        if (!c) return E_OUTOFMEMORY;
+        c->_index = _index;
+        *ppEnum = static_cast<IEnumExplorerCommand*>(c);
+        return S_OK;
+    }
+
+private:
+    ULONG _index;
+    volatile LONG _ref;
+};
+
+STDMETHODIMP CCommand::EnumSubCommands(IEnumExplorerCommand** ppEnum)
+{
+    if (!ppEnum) return E_POINTER;
+    if (_id != 0) { *ppEnum = nullptr; return E_NOTIMPL; }
+    CEnumCommands* e = new (std::nothrow) CEnumCommands();
+    if (!e) return E_OUTOFMEMORY;
+    *ppEnum = static_cast<IEnumExplorerCommand*>(e);
+    return S_OK;
+}
+
+class CClassFactory : public IClassFactory
+{
+public:
+    CClassFactory() : _ref(1) { InterlockedIncrement(&g_dllRef); }
+    ~CClassFactory() { InterlockedDecrement(&g_dllRef); }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IClassFactory))
+            *ppv = static_cast<IClassFactory*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&_ref); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        const ULONG r = InterlockedDecrement(&_ref);
+        if (r == 0) delete this;
+        return r;
+    }
+    STDMETHODIMP CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (pUnkOuter) return CLASS_E_NOAGGREGATION;
+        CCommand* c = new (std::nothrow) CCommand(0);
+        if (!c) return E_OUTOFMEMORY;
+        const HRESULT hr = c->QueryInterface(riid, ppv);
+        c->Release();
+        return hr;
+    }
+    STDMETHODIMP LockServer(BOOL fLock) override
+    {
+        if (fLock) InterlockedIncrement(&g_dllRef);
+        else InterlockedDecrement(&g_dllRef);
+        return S_OK;
+    }
+
+private:
+    volatile LONG _ref;
+};
+
+extern "C" BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID)
+{
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        g_hInst = hInst;
+        DisableThreadLibraryCalls(hInst);
+    }
+    return TRUE;
+}
+
+extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv)
+{
+    if (!ppv) return E_POINTER;
+    *ppv = nullptr;
+    if (!IsEqualCLSID(rclsid, CLSID_BaleZipShell)) return CLASS_E_CLASSNOTAVAILABLE;
+    CClassFactory* f = new (std::nothrow) CClassFactory();
+    if (!f) return E_OUTOFMEMORY;
+    const HRESULT hr = f->QueryInterface(riid, ppv);
+    f->Release();
+    return hr;
+}
+
+extern "C" HRESULT WINAPI DllCanUnloadNow()
+{
+    return g_dllRef == 0 ? S_OK : S_FALSE;
+}
+
+// Registration is owned by Inno Setup (or the MSIX sparse package in stage B),
+// so these two entry points intentionally do nothing but satisfy regsvr32.
+extern "C" HRESULT WINAPI DllRegisterServer() { return S_OK; }
+extern "C" HRESULT WINAPI DllUnregisterServer() { return S_OK; }
