@@ -1,0 +1,376 @@
+using System.Globalization;
+using System.Text;
+using SevenZip;
+
+namespace BaleZip;
+
+public sealed record ArchiveEntry(
+    string Path,
+    long Size,
+    long PackedSize,
+    string Modified,
+    string Attributes,
+    string Crc,
+    bool Encrypted,
+    bool IsFolder)
+{
+    public string SizeText => SevenZipRunner.FormatSize(Size);
+    public string PackedText => SevenZipRunner.FormatSize(PackedSize);
+}
+
+public sealed record CommandResult(
+    bool Success,
+    int ExitCode,
+    string StandardOutput,
+    string StandardError,
+    string? FriendlyError)
+{
+    public List<ArchiveEntry> Entries { get; init; } = new();
+    public long PackedSize { get; init; }
+    public bool IsWrongPassword =>
+        FriendlyError is "密码错误" or "需要密码" ||
+        StandardOutput.Contains("Wrong password", StringComparison.OrdinalIgnoreCase) ||
+        StandardError.Contains("Wrong password", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed record CreateOptions(
+    string ArchivePath,
+    IReadOnlyList<string> Inputs,
+    string Format,
+    int Level,
+    string? Password,
+    string? VolumeSize);
+
+/// <summary>
+/// In-process 7-Zip SDK layer. Uses the COM interface exposed by 7z.dll
+/// (via Squid-Box.SevenZipSharp.Lite, LGPL-3.0). No 7z.exe subprocess,
+/// no command line parsing, no console window.
+/// </summary>
+public static class SevenZipRunner
+{
+    private static readonly object Gate = new();
+    private static bool _libraryReady;
+
+    public static string KernelVersion() => "7-Zip SDK 26.06 · 进程内";
+
+    private static void EnsureLibrary()
+    {
+        lock (Gate)
+        {
+            if (_libraryReady) return;
+            var candidates = new[]
+            {
+                Path.Combine(AppContext.BaseDirectory, "tools", "7z.dll"),
+                // Dev build: bin\Debug\<tfm> -> src\tools\7z.dll
+                Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "tools", "7z.dll")
+            };
+            var dll = candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists)
+                ?? throw new FileNotFoundException("找不到 7-Zip SDK 内核 tools\\7z.dll");
+            SevenZipBase.SetLibraryPath(dll);
+            _libraryReady = true;
+        }
+    }
+
+    public static Task<CommandResult> ListAsync(string archivePath, string? password, CancellationToken ct = default)
+        => Task.Run(() =>
+        {
+            EnsureLibrary();
+            try
+            {
+                using var ex = new SevenZipExtractor(archivePath, password ?? string.Empty);
+                var entries = ex.ArchiveFileData.Select(ToEntry).ToList();
+                return new CommandResult(true, 0, string.Empty, string.Empty, null)
+                {
+                    Entries = entries,
+                    PackedSize = ex.PackedSize
+                };
+            }
+            catch (Exception ex) { return Fail(ex); }
+        }, ct);
+
+    public static Task<CommandResult> TestAsync(string archivePath, string? password, CancellationToken ct = default)
+        => Task.Run(() =>
+        {
+            EnsureLibrary();
+            try
+            {
+                using var ex = new SevenZipExtractor(archivePath, password ?? string.Empty);
+                var ok = ex.Check();
+                return ok
+                    ? new CommandResult(true, 0, string.Empty, string.Empty, null)
+                    : new CommandResult(false, 1, string.Empty, string.Empty, "压缩包损坏（CRC 校验失败）");
+            }
+            catch (Exception ex) { return Fail(ex); }
+        }, ct);
+
+    public static Task<CommandResult> ExtractAsync(
+        string archivePath,
+        string outputDir,
+        string? password,
+        IReadOnlyList<string>? entries,
+        IProgress<int>? progress,
+        CancellationToken ct = default)
+        => Task.Run(() =>
+        {
+            EnsureLibrary();
+            Directory.CreateDirectory(outputDir);
+            try
+            {
+                using var ex = new SevenZipExtractor(archivePath, password ?? string.Empty);
+                ex.Extracting += (_, e) => progress?.Report(e.PercentDone);
+                if (entries is { Count: > 0 })
+                    ex.ExtractFiles(outputDir, entries.ToArray());
+                else
+                    ex.ExtractArchive(outputDir);
+                progress?.Report(100);
+                return new CommandResult(true, 0, string.Empty, string.Empty, null);
+            }
+            catch (Exception ex) { return FailExtract(ex, archivePath, password); }
+        }, ct);
+
+    public static Task<CommandResult> CreateAsync(
+        CreateOptions options,
+        IProgress<int>? progress,
+        CancellationToken ct = default)
+        => Task.Run(() =>
+        {
+            EnsureLibrary();
+            try
+            {
+                var dir = Path.GetDirectoryName(options.ArchivePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+                var volume = ParseVolumeSize(options.VolumeSize);
+                var isZip = options.Format.Equals("zip", StringComparison.OrdinalIgnoreCase);
+                // SevenZipSharp appends .001/.002... itself; the UI pre-appends .001 for volumes.
+                var baseName = volume > 0 && options.ArchivePath.EndsWith(".001", StringComparison.OrdinalIgnoreCase)
+                    ? options.ArchivePath[..^4]
+                    : options.ArchivePath;
+
+                var compressor = new SevenZipCompressor
+                {
+                    ArchiveFormat = isZip ? OutArchiveFormat.Zip : OutArchiveFormat.SevenZip,
+                    CompressionLevel = MapLevel(options.Level),
+                    ZipEncryptionMethod = ZipEncryptionMethod.Aes256,
+                    DirectoryStructure = true,
+                    PreserveDirectoryRoot = false,
+                    // 7-Zip SDK only exposes volume creation for its own 7z format.
+                    // For zip we split the finished archive afterwards instead.
+                    VolumeSize = !isZip && volume > 0 ? volume : 0
+                };
+                compressor.Compressing += (_, e) => progress?.Report(e.PercentDone);
+
+                var inputs = options.Inputs.Select(Path.GetFullPath).ToArray();
+                var pwd = options.Password ?? string.Empty;
+                if (pwd.Length > 0)
+                    compressor.CompressFilesEncrypted(baseName, pwd, inputs);
+                else
+                    compressor.CompressFiles(baseName, inputs);
+
+                var produced = volume > 0 ? baseName : options.ArchivePath;
+                if (volume > 0 && isZip && File.Exists(produced))
+                    SplitIntoVolumes(produced, volume);
+
+                progress?.Report(100);
+                return new CommandResult(true, 0, string.Empty, string.Empty, null);
+            }
+            catch (Exception ex) { return Fail(ex); }
+        }, ct);
+
+    private static ArchiveEntry ToEntry(ArchiveFileInfo fi) => new(
+        fi.FileName,
+        fi.Size > long.MaxValue ? long.MaxValue : (long)fi.Size,
+        0,
+        fi.LastWriteTime == default ? string.Empty : fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+        string.Empty,
+        fi.Crc == 0 ? string.Empty : fi.Crc.ToString("X8", CultureInfo.InvariantCulture),
+        fi.Encrypted,
+        fi.IsDirectory);
+
+    private static CompressionLevel MapLevel(int level) => level switch
+    {
+        <= 1 => CompressionLevel.Fast,
+        <= 3 => CompressionLevel.Low,
+        <= 5 => CompressionLevel.Normal,
+        <= 7 => CompressionLevel.High,
+        _ => CompressionLevel.Ultra
+    };
+
+    private static long ParseVolumeSize(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return 0;
+        var s = text.Trim().ToLowerInvariant();
+        if (s is "不分卷" or "none" or "0") return 0;
+        var unit = s[^1];
+        var number = unit is 'b' or 'k' or 'm' or 'g' ? s[..^1] : s;
+        if (!double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || value <= 0)
+            return 0;
+        var mult = unit switch { 'k' => 1024d, 'm' => 1024d * 1024, 'g' => 1024d * 1024 * 1024, _ => 1d };
+        var bytes = value * mult;
+        return bytes > long.MaxValue ? long.MaxValue : (long)bytes;
+    }
+
+    private static void SplitIntoVolumes(string file, long size)
+    {
+        var buffer = new byte[81920];
+        using var input = File.OpenRead(file);
+        var index = 1;
+        while (input.Position < input.Length)
+        {
+            var part = file + "." + index.ToString("D3", CultureInfo.InvariantCulture);
+            using (var output = File.Create(part))
+            {
+                long remaining = size;
+                while (remaining > 0)
+                {
+                    var read = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                    if (read == 0) break;
+                    output.Write(buffer, 0, read);
+                    remaining -= read;
+                }
+            }
+            index++;
+        }
+        input.Dispose();
+        File.Delete(file);
+    }
+
+    private static CommandResult Fail(Exception ex)
+    {
+        var text = ex.ToString();
+        var friendly = DescribeError(text);
+        var code = friendly is "需要密码" or "密码错误" ? 2 : 1;
+        return new CommandResult(false, code, string.Empty, text, friendly);
+    }
+
+    /// <summary>
+    /// 7-Zip SDK reports a wrong password as a generic "Data error" when archive
+    /// headers are not encrypted. Probe the encrypted flag to give a friendly hint.
+    /// </summary>
+    private static CommandResult FailExtract(Exception ex, string archivePath, string? password)
+    {
+        var result = Fail(ex);
+        if (result.FriendlyError != "压缩包损坏（CRC 校验失败）") return result;
+        try
+        {
+            using var probe = new SevenZipExtractor(archivePath, password ?? string.Empty);
+            if (probe.ArchiveFileData.Any(f => f.Encrypted))
+            {
+                var friendly = string.IsNullOrEmpty(password) ? "需要密码" : "密码错误";
+                return result with { FriendlyError = friendly, ExitCode = 2 };
+            }
+        }
+        catch { /* fall through to the original CRC diagnosis */ }
+        return result;
+    }
+
+    private static string DescribeError(string text)
+    {
+        if (text.Contains("Wrong password", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("密码错误", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Invalid password", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("0x80070057", StringComparison.OrdinalIgnoreCase))
+            return "密码错误";
+        if (text.Contains("CRC", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Data Error", StringComparison.OrdinalIgnoreCase))
+            return "压缩包损坏（CRC 校验失败）";
+        if (text.Contains("encrypted", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("password", StringComparison.OrdinalIgnoreCase))
+            return "需要密码";
+        if (text.Contains("cannot open", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Could not find file", StringComparison.OrdinalIgnoreCase))
+            return "找不到指定文件";
+        return "7-Zip SDK 调用失败";
+    }
+
+    public static string FormatSize(long bytes)
+    {
+        if (bytes <= 0) return "0 B";
+        string[] units = { "B", "KB", "MB", "GB", "TB" };
+        double d = bytes;
+        int i = 0;
+        while (d >= 1024 && i < units.Length - 1) { d /= 1024; i++; }
+        return $"{d:0.##} {units[i]}";
+    }
+
+    // 无 UI 端到端自检：中文路径 + AES-256 密码 + 分卷 + 解压 + 列表 + CRC
+    public static async Task<string> SelfTestAsync()
+    {
+        var log = new StringBuilder();
+        var root = Path.Combine(Path.GetTempPath(), "BaleZipSelfTest_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(root);
+        try
+        {
+            var cnDir = Path.Combine(root, "中文测试目录");
+            Directory.CreateDirectory(cnDir);
+            var srcFile = Path.Combine(cnDir, "你好 世界.txt");
+            await File.WriteAllTextAsync(srcFile, "小肥鱼压缩内核自检 🐳\nBaleZip + 7-Zip SDK AES-256 分卷测试", Encoding.UTF8);
+            var archive = Path.Combine(root, "测试 压缩包.7z");
+
+            var created = await CreateAsync(new CreateOptions(
+                archive, new[] { srcFile }, "7z", 5, "P@ssw0rd!", "1k"), null, CancellationToken.None);
+            log.AppendLine($"create: ok={created.Success} exit={created.ExitCode} err={created.FriendlyError}");
+            if (!created.Success) log.AppendLine(created.StandardError[..Math.Min(600, created.StandardError.Length)]);
+
+            var volumes = Directory.GetFiles(root, "测试 压缩包.7z.*").OrderBy(p => p).ToArray();
+            log.AppendLine($"volumes: {volumes.Length}");
+            var firstVolume = volumes.Length > 0 ? volumes[0] : archive;
+
+            var wrong = await ExtractAsync(firstVolume, Path.Combine(root, "wrong"), "错误密码", null, null);
+            log.AppendLine($"wrong password: ok={wrong.Success} friendly={wrong.FriendlyError}");
+            if (wrong.FriendlyError != "密码错误") log.AppendLine("wrong-detail: " + wrong.StandardError[..Math.Min(4000, wrong.StandardError.Length)]);
+
+            var outDir = Path.Combine(root, "解压输出");
+            var extracted = await ExtractAsync(firstVolume, outDir, "P@ssw0rd!", null, null);
+            log.AppendLine($"extract: ok={extracted.Success} exit={extracted.ExitCode} err={extracted.FriendlyError}");
+            if (!extracted.Success) log.AppendLine(extracted.StandardError[..Math.Min(600, extracted.StandardError.Length)]);
+            var restored = Path.Combine(outDir, "你好 世界.txt");
+            log.AppendLine($"restored: {File.Exists(restored)}");
+            if (File.Exists(restored))
+                log.AppendLine($"content-match: {(await File.ReadAllTextAsync(restored, Encoding.UTF8)).Contains("小肥鱼")}");
+
+            var listed = await ListAsync(firstVolume, "P@ssw0rd!");
+            log.AppendLine($"list: count={listed.Entries.Count} first={(listed.Entries.Count > 0 ? listed.Entries[0].Path : "none")}");
+
+            var tested = await TestAsync(firstVolume, "P@ssw0rd!");
+            log.AppendLine($"test: ok={tested.Success}");
+
+            // 内容预览走的正是「按条目名单解压」这条路径
+            var previewDir = Path.Combine(root, "预览单条");
+            var single = listed.Entries.Count > 0
+                ? await ExtractAsync(firstVolume, previewDir, "P@ssw0rd!", new[] { listed.Entries[0].Path }, null)
+                : new CommandResult(false, 1, string.Empty, string.Empty, "no entries");
+            var previewFiles = Directory.Exists(previewDir)
+                ? Directory.EnumerateFiles(previewDir, "*", SearchOption.AllDirectories).Count() : 0;
+            log.AppendLine($"single-extract: ok={single.Success} files={previewFiles} err={single.FriendlyError}");
+
+            var noPass = await ExtractAsync(firstVolume, Path.Combine(root, "nopass"), null, null, null);
+            log.AppendLine($"no-password: ok={noPass.Success} friendly={noPass.FriendlyError}");
+
+            var zip = Path.Combine(root, "示例.zip");
+            var zipCreated = await CreateAsync(new CreateOptions(
+                zip, new[] { srcFile }, "zip", 5, "ZipPwd", null), null, CancellationToken.None);
+            log.AppendLine($"zip: ok={zipCreated.Success} err={zipCreated.FriendlyError}");
+
+            var zipVol = Path.Combine(root, "分卷测试.zip.001");
+            var zv = await CreateAsync(new CreateOptions(
+                zipVol, new[] { srcFile }, "zip", 5, null, "1k"), null, CancellationToken.None);
+            var zvFiles = Directory.GetFiles(root, "分卷测试.zip.*").OrderBy(p => p).ToArray();
+            log.AppendLine($"zip-volume: ok={zv.Success} parts={zvFiles.Length} err={zv.FriendlyError}");
+            if (zvFiles.Length > 0)
+            {
+                var zvOpen = await ListAsync(zvFiles[0], null);
+                log.AppendLine($"zip-volume-list: ok={zvOpen.Success} count={zvOpen.Entries.Count}");
+            }
+        }
+        catch (Exception ex)
+        {
+            log.AppendLine("EXCEPTION: " + ex);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { /* ignore */ }
+        }
+        return log.ToString();
+    }
+}

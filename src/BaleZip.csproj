@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.22621.0</TargetPlatformMinVersion>
+    <RootNamespace>BaleZip</RootNamespace>
+    <AssemblyName>BaleZip</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\BaleZip.ico</ApplicationIcon>
+    <ApplicationTitle>BaleZip</ApplicationTitle>
+    <ApplicationId>com.balezip.app</ApplicationId>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <!-- LGPL-3.0 wrapper around the 7-Zip SDK COM interface: in-process, no 7z.exe subprocess -->
+    <PackageReference Include="Squid-Box.SevenZipSharp.Lite" Version="1.6.3.25" />
+    <Manifest Include="$(ApplicationManifest)" />
+    <Content Include="Assets\BaleZip.ico" Link="Assets\BaleZip.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="tools\7z.dll" Link="tools\7z.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

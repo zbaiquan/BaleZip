@@ -1,0 +1,58 @@
+# BaleZip
+
+干净、无广告、无联网的 Windows 压缩工具。WinUI 3 原生界面 + 7-Zip SDK 的 `7z.dll` **进程内调用**，
+不启动 `7z.exe` 子进程、没有控制台闪框、没有后台常驻进程，装完也不需要再下载任何运行时。
+
+![BaleZip](assets/BaleZip-logo.png)
+
+## 快速开始
+
+到 [Releases](https://github.com/zbaiquan/BaleZip/releases) 下载两种形态之一：
+
+| 形态 | 用法 |
+|---|---|
+| `BaleZip-<版本>-Setup.exe` | 图形安装向导，可选「仅为我安装 / 为所有用户安装」，开始菜单与桌面图标直达主程序 |
+| `BaleZip-<版本>-Portable.zip` | 解压后双击文件夹里的 `BaleZip.exe`，不写注册表、不留开始菜单项 |
+
+全自包含：自带 .NET 10 桌面运行时与 Windows App SDK 组件，换台 Windows 11 机器也能直接跑。
+
+## 能做什么
+
+- 打开 ZIP / 7z / TAR / GZ / XZ / 分卷 `.001`，列出名称、大小、压缩后、日期、CRC、加密标记
+- 新建 7z / ZIP 压缩包：压缩级别、AES 密码（确认与显示）、分卷
+- 解压：全部解压或只解压选中项；错密码 / 缺密码会温和提示并可重输
+- **内容预览**：双击条目或点「预览」，文本 / 代码 / 图片在窗口内看，也能一键交给系统默认软件打开
+- 完整性测试（CRC）、包内搜索筛选、拖拽打开与打包、进度条、明暗主题、最近打开列表
+
+不支持创建 RAR；不做密码恢复、损坏包修复、右键菜单 / 文件关联等系统集成。
+
+## 目录结构
+
+```
+BaleZip/
+├── README.md                 项目首页
+├── docs/                     项目文档（大纲、使用说明、架构、开发环境、变更记录）
+├── src/                      WinUI 3 工程（BaleZip.csproj、界面、SevenZipRunner.cs）
+│   ├── Assets/BaleZip.ico    程序图标（10 种尺寸）
+│   └── tools/7z.dll          7-Zip 26.06 官方原生库（LGPL，可替换）
+├── packaging/                Inno Setup 安装脚本、安装图标、简体中文语言文件、便携说明
+├── .github/workflows/        打 tag / 手动触发的云端构建与发布
+├── assets/                   logo 原图与透明图标
+├── Install-BaleZip.ps1       本地开发版安装（可选用户级 / 所有用户级）
+├── Uninstall-BaleZip.ps1     对应卸载
+└── LICENSE-7zip.txt / LICENSE-SevenZipSharp.txt / THIRD-PARTY-NOTICES.md
+```
+
+## 构建与发布
+
+本地编译：`dotnet build src/BaleZip.csproj -c Debug`（需 .NET 10 SDK）。
+打 `v*` tag 或在 Actions 页 `Run workflow`（版本号留空自动递增 patch），云端会编译全自包含版本、
+跑冒烟测试、打包 `Setup.exe` 与 `Portable.zip` 并发布 Release。详见 `docs/开发与环境.md`。
+
+## 许可证
+
+界面与交互代码为本仓库自有；压缩内核依赖 LGPL 组件，全文与声明见
+`LICENSE-7zip.txt`、`LICENSE-SevenZipSharp.txt`、`THIRD-PARTY-NOTICES.md`。
+`tools\7z.dll` 为未修改的官方二进制，动态加载、允许按 LGPL 条款替换。
+
+仓库：<https://github.com/zbaiquan/BaleZip>

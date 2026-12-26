@@ -1,0 +1,23 @@
+# Build outputs
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.pdb
+*.cache
+
+# Local packaging outputs (CI builds in the cloud)
+publish/
+dist/
+
+# System / editor generated files
+.DS_Store
+Thumbs.db
+.idea/
+*.miora
+*.tmp
+*.log
+
+# Local environment notes (machine-specific paths)
+.env

@@ -1,0 +1,727 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Text;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+
+namespace BaleZip;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly ObservableCollection<ArchiveFileItem> _allFiles = new();
+    private readonly ObservableCollection<ArchiveFileItem> _visibleFiles = new();
+    private readonly ObservableCollection<string> _recentArchives = new();
+    private string _filter = "全部文件";
+    private string? _currentArchive;
+    private string? _currentPassword;
+    private bool _busy;
+
+    private static readonly string[] ArchiveExtensions =
+        { ".zip", ".7z", ".tar", ".gz", ".xz", ".bz2", ".wim", ".001" };
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        SystemBackdrop = new MicaBackdrop();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+
+        FileList.ItemsSource = _visibleFiles;
+        ArchiveList.ItemsSource = _recentArchives;
+        StatusRight.Text = "就绪";
+        KernelText.Text = "内核：7-Zip SDK 26.06 · 进程内";
+        Closed += (_, _) => CleanPreviewDir();
+    }
+
+    private static bool IsArchivePath(string path)
+    {
+        var ext = Path.GetExtension(path);
+        return ArchiveExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase) ||
+               path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) ||
+               path.EndsWith(".tar.xz", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private IProgress<int> MakeProgress(string label)
+    {
+        return new Progress<int>(pct =>
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                Progress.Visibility = Visibility.Visible;
+                Progress.Value = pct;
+                StatusRight.Text = $"{label} {pct}%";
+                StatusText.Text = $"{label}中…";
+            });
+        });
+    }
+
+    private void SetBusy(bool value, string status)
+    {
+        _busy = value;
+        OpenButton.IsEnabled = !value;
+        NewButton.IsEnabled = !value;
+        ExtractButton.IsEnabled = !value && _visibleFiles.Count > 0 && _currentArchive is not null;
+        PreviewButton.IsEnabled = !value && _visibleFiles.Count > 0 && _currentArchive is not null;
+        TestButton.IsEnabled = !value && _currentArchive is not null;
+        PasswordButton.IsEnabled = !value && _currentArchive is not null;
+        StatusRight.Text = status;
+        if (!value)
+        {
+            Progress.Visibility = Visibility.Collapsed;
+            StatusText.Text = _currentArchive is null ? "就绪" : $"{_visibleFiles.Count} 项";
+        }
+    }
+
+    private async Task OpenArchiveAsync(string path, string? password = null)
+    {
+        if (_busy) return;
+        if (!File.Exists(path))
+        {
+            await ShowErrorAsync("找不到文件", path);
+            return;
+        }
+
+        SetBusy(true, "读取中…");
+        try
+        {
+            var pass = password;
+            var result = await SevenZipRunner.ListAsync(path, pass);
+            if (!result.Success && (result.ExitCode == 2 || result.FriendlyError == "需要密码"))
+            {
+                var ask = await AskPasswordAsync("压缩包已加密", Path.GetFileName(path), false);
+                if (!ask.Ok) { SetBusy(false, "已取消"); return; }
+                pass = ask.Password;
+                result = await SevenZipRunner.ListAsync(path, pass);
+            }
+
+            if (!result.Success)
+            {
+                await ShowErrorAsync("无法打开压缩包", result.FriendlyError ?? "未知错误");
+                SetBusy(false, "打开失败");
+                return;
+            }
+
+            var entries = result.Entries
+                .Where(e => !e.IsFolder)
+                .ToList();
+
+            _currentArchive = path;
+            _currentPassword = pass;
+            _allFiles.Clear();
+            foreach (var e in entries) _allFiles.Add(new ArchiveFileItem(e));
+
+            if (!_recentArchives.Contains(path))
+            {
+                _recentArchives.Insert(0, path);
+                while (_recentArchives.Count > 12) _recentArchives.RemoveAt(_recentArchives.Count - 1);
+            }
+            foreach (var item in ArchiveList.Items.OfType<ListViewItem>())
+                item.IsSelected = false;
+
+            ArchiveTitle.Text = Path.GetFileName(path);
+            ArchivePath.Text = path;
+            var total = entries.Sum(e => e.Size);
+            var encrypted = entries.Any(e => e.Encrypted);
+            ArchiveMeta.Text = $"{entries.Count} 项 · {SevenZipRunner.FormatSize(total)}" +
+                               (result.PackedSize > 0 ? $" · 压缩后 {SevenZipRunner.FormatSize(result.PackedSize)}" : "") +
+                               (encrypted ? " · 已加密" : "");
+
+            ApplyFilter();
+            SetBusy(false, "已打开");
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync("打开失败", ex.Message);
+            SetBusy(false, "出错");
+        }
+    }
+
+    private async Task ExtractAsync(string outputDir, IReadOnlyList<string>? selected = null)
+    {
+        if (_currentArchive is null || _busy) return;
+        SetBusy(true, "解压中…");
+        try
+        {
+            var result = await SevenZipRunner.ExtractAsync(
+                _currentArchive, outputDir, _currentPassword, selected, MakeProgress("解压"));
+            if (!result.Success && result.IsWrongPassword)
+            {
+                var ask = await AskPasswordAsync("密码不正确", "请重新输入解压密码", false);
+                if (!ask.Ok) { SetBusy(false, "已取消"); return; }
+                _currentPassword = ask.Password;
+                result = await SevenZipRunner.ExtractAsync(
+                    _currentArchive, outputDir, _currentPassword, selected, MakeProgress("解压"));
+            }
+            if (!result.Success)
+            {
+                await ShowErrorAsync("解压失败", result.FriendlyError ?? "未知错误");
+                SetBusy(false, "解压失败");
+                return;
+            }
+            await ShowInfoAsync("解压完成", $"已解压到：\n{outputDir}");
+            SetBusy(false, "解压完成");
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync("解压失败", ex.Message);
+            SetBusy(false, "出错");
+        }
+    }
+
+    // ---- 内容预览 ---------------------------------------------------------
+    private static readonly string PreviewRoot =
+        Path.Combine(Path.GetTempPath(), "BaleZip-Preview");
+
+    private static readonly string[] PreviewTextExts =
+    {
+        ".txt", ".md", ".csv", ".json", ".xml", ".log", ".ini", ".cfg",
+        ".yml", ".yaml", ".toml", ".py", ".cs", ".js", ".ts", ".css",
+        ".html", ".htm", ".cpp", ".c", ".h", ".hpp", ".java", ".go", ".rs",
+        ".sh", ".bat", ".ps1", ".sql", ".svg", ".rtf"
+    };
+
+    private static readonly string[] PreviewImageExts =
+        { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp" };
+
+    private static void CleanPreviewDir()
+    {
+        try { if (Directory.Exists(PreviewRoot)) Directory.Delete(PreviewRoot, true); }
+        catch { /* 仍被外部程序占用时忽略，下次预览再清 */ }
+    }
+
+    private async void OnPreviewClick(object sender, RoutedEventArgs e)
+    {
+        var item = FileList.SelectedItem as ArchiveFileItem ?? _visibleFiles.FirstOrDefault();
+        if (item is not null) await PreviewEntryAsync(item);
+    }
+
+    private async void OnFileDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        var item = (e.OriginalSource as FrameworkElement)?.DataContext as ArchiveFileItem
+                   ?? FileList.SelectedItem as ArchiveFileItem;
+        if (item is not null) await PreviewEntryAsync(item);
+    }
+
+    private async Task PreviewEntryAsync(ArchiveFileItem item)
+    {
+        if (_busy || _currentArchive is null) return;
+        SetBusy(true, "准备预览…");
+        try
+        {
+            CleanPreviewDir();
+            Directory.CreateDirectory(PreviewRoot);
+            var rel = item.FullPath ?? item.Name;
+            var result = await SevenZipRunner.ExtractAsync(
+                _currentArchive, PreviewRoot, _currentPassword, new[] { rel }, null);
+            if (!result.Success && result.IsWrongPassword)
+            {
+                var ask = await AskPasswordAsync("密码不正确", "请重新输入预览密码", false);
+                if (!ask.Ok) { SetBusy(false, "已取消"); return; }
+                _currentPassword = ask.Password;
+                result = await SevenZipRunner.ExtractAsync(
+                    _currentArchive, PreviewRoot, _currentPassword, new[] { rel }, null);
+            }
+            if (!result.Success)
+            {
+                await ShowErrorAsync("预览失败", result.FriendlyError ?? "未知错误");
+                SetBusy(false, "预览失败");
+                return;
+            }
+
+            var relPath = rel.Replace('/', Path.DirectorySeparatorChar)
+                             .Replace('\\', Path.DirectorySeparatorChar);
+            var file = Path.GetFullPath(Path.Combine(PreviewRoot, relPath));
+            if (!file.StartsWith(PreviewRoot + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase) || !File.Exists(file))
+                file = Directory.EnumerateFiles(PreviewRoot, "*", SearchOption.AllDirectories)
+                                .Select(Path.GetFullPath)
+                                .FirstOrDefault(p => p.StartsWith(PreviewRoot + Path.DirectorySeparatorChar,
+                                    StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
+            if (file.Length == 0 || !File.Exists(file))
+            {
+                await ShowErrorAsync("预览失败", "未找到解压出的条目");
+                SetBusy(false, "预览失败");
+                return;
+            }
+
+            var open = await ShowPreviewDialogAsync(item, file);
+            if (open && !OpenWithDefaultApp(file))
+                await ShowErrorAsync("打开失败", "系统里没有关联这个格式的默认程序");
+            SetBusy(false, open ? "已交给默认程序" : "已预览");
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync("预览失败", ex.Message);
+            SetBusy(false, "出错");
+        }
+    }
+
+    private static bool OpenWithDefaultApp(string file)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private async Task<bool> ShowPreviewDialogAsync(ArchiveFileItem item, string file)
+    {
+        var ext = Path.GetExtension(file).ToLowerInvariant();
+        var stack = new StackPanel { Spacing = 10, Width = 620 };
+        stack.Children.Add(new TextBlock
+        {
+            Text = $"{item.Name} · {item.SizeText} · {item.DateText} · CRC {item.CrcText}",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        if (PreviewImageExts.Contains(ext))
+        {
+            try
+            {
+                stack.Children.Add(new ScrollViewer
+                {
+                    Height = 420,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = new Image
+                    {
+                        Stretch = Stretch.Uniform,
+                        MaxHeight = 420,
+                        Source = new BitmapImage(new Uri(file))
+                    }
+                });
+            }
+            catch
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = "图片预览不可用，可点「用默认程序打开」。",
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+        }
+        else if (PreviewTextExts.Contains(ext) && new FileInfo(file).Length <= 512 * 1024)
+        {
+            string text;
+            try
+            {
+                using var reader = new StreamReader(file, Encoding.UTF8, true);
+                text = await reader.ReadToEndAsync();
+            }
+            catch { text = "（无法按文本读取）"; }
+            stack.Children.Add(new ScrollViewer
+            {
+                Height = 420,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = new Border
+                {
+                    Background = (Brush)Application.Current.Resources["ControlFillColorDefaultBrush"],
+                    Padding = new Thickness(12),
+                    Child = new TextBlock
+                    {
+                        Text = text,
+                        FontFamily = new FontFamily("Consolas"),
+                        FontSize = 12,
+                        IsTextSelectionEnabled = true
+                    }
+                }
+            });
+        }
+        else
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = "这个格式没有内置预览，点「用默认程序打开」交给系统里对应的软件查看就好～\n"
+                     + "临时文件放在系统临时目录，退出程序会清理。",
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = RootGrid.XamlRoot,
+            Title = "内容预览 · " + item.Name,
+            Content = stack,
+            PrimaryButtonText = "用默认程序打开",
+            CloseButtonText = "关闭",
+            DefaultButton = ContentDialogButton.Close
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    private async Task CreateArchiveAsync(IReadOnlyList<string> inputs, string? suggestedName = null)
+    {
+        if (_busy || inputs.Count == 0) return;
+        var dialog = BuildCreateDialog(inputs, suggestedName);
+        var choice = await dialog.ShowAsync();
+        if (choice != ContentDialogResult.Primary) return;
+
+        var archivePath = Path.Combine(CreateNameBox.Text.Trim(),
+            CreateFileBox.Text.Trim() + (CreateVolumeBox.SelectedIndex > 0 ? ".001" : ""));
+        if (!Path.IsPathFullyQualified(archivePath))
+            archivePath = Path.Combine(inputs[0].StartsWith(Path.DirectorySeparatorChar)
+                ? Path.GetDirectoryName(inputs[0]) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop)
+                : Environment.GetFolderPath(Environment.SpecialFolder.Desktop), archivePath);
+
+        var format = CreateFormatBox.SelectedIndex == 0 ? "7z" : "zip";
+        var level = CreateLevelBox.SelectedIndex switch { 0 => 1, 1 => 5, 2 => 7, _ => 9 };
+        var password = CreatePasswordBox.Password.Length > 0 ? CreatePasswordBox.Password : null;
+        var volume = CreateVolumeBox.SelectedIndex > 0 ? CreateVolumeBox.SelectedValue as string : null;
+
+        SetBusy(true, "压缩中…");
+        try
+        {
+            var result = await SevenZipRunner.CreateAsync(
+                new CreateOptions(archivePath, inputs, format, level, password, volume),
+                MakeProgress("压缩"), CancellationToken.None);
+            if (!result.Success)
+            {
+                await ShowErrorAsync("压缩失败", result.FriendlyError ?? "未知错误");
+                SetBusy(false, "压缩失败");
+                return;
+            }
+            var actual = volume is not null && archivePath.EndsWith(".001", StringComparison.OrdinalIgnoreCase)
+                ? archivePath : archivePath.Replace(".001", format == "7z" ? ".7z" : ".zip", StringComparison.OrdinalIgnoreCase);
+            await ShowInfoAsync("压缩完成", $"已生成：\n{actual}");
+            await OpenArchiveAsync(actual, password);
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync("压缩失败", ex.Message);
+            SetBusy(false, "出错");
+        }
+    }
+
+    private ContentDialog BuildCreateDialog(IReadOnlyList<string> inputs, string? suggestedName)
+    {
+        var panel = new StackPanel { Spacing = 10 };
+        var inputText = string.Join("\n", inputs.Take(6).Select(Path.GetFileName));
+        if (inputs.Count > 6) inputText += $"\n… 共 {inputs.Count} 项";
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "将打包：" + inputText,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+
+        CreateNameBox = new TextBox
+        {
+            Header = "保存位置",
+            Text = Environment.GetFolderPath(Environment.SpecialFolder.Desktop)
+        };
+        panel.Children.Add(CreateNameBox);
+
+        CreateFileBox = new TextBox
+        {
+            Header = "压缩包名称（不含扩展名）",
+            Text = string.IsNullOrEmpty(suggestedName) ? "新建压缩包" : suggestedName
+        };
+        panel.Children.Add(CreateFileBox);
+
+        var formatRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        CreateFormatBox = new ComboBox { Header = "格式", Width = 140, SelectedIndex = 0 };
+        CreateFormatBox.Items.Add("7z（推荐）");
+        CreateFormatBox.Items.Add("ZIP（通用）");
+        CreateLevelBox = new ComboBox { Header = "压缩级别", Width = 140, SelectedIndex = 1 };
+        CreateLevelBox.Items.Add("快速");
+        CreateLevelBox.Items.Add("均衡");
+        CreateLevelBox.Items.Add("较高");
+        CreateLevelBox.Items.Add("极限");
+        formatRow.Children.Add(CreateFormatBox);
+        formatRow.Children.Add(CreateLevelBox);
+        panel.Children.Add(formatRow);
+
+        CreateVolumeBox = new ComboBox { Header = "分卷大小（不分卷请保持第一项）", Width = 260, SelectedIndex = 0 };
+        foreach (var v in new[] { "不分卷", "10m", "50m", "100m", "500m", "1g", "650m", "4g" }) CreateVolumeBox.Items.Add(v);
+        panel.Children.Add(CreateVolumeBox);
+
+        CreatePasswordBox = new PasswordBox { Header = "密码（留空则不加密，AES-256，请务必记牢）" };
+        panel.Children.Add(CreatePasswordBox);
+
+        CreateConfirmBox = new PasswordBox { Header = "确认密码" };
+        panel.Children.Add(CreateConfirmBox);
+
+        var showBox = new CheckBox { Content = "显示密码" };
+        showBox.Checked += (_, _) => { CreatePasswordBox.PasswordRevealMode = PasswordRevealMode.Visible; CreateConfirmBox.PasswordRevealMode = PasswordRevealMode.Visible; };
+        showBox.Unchecked += (_, _) => { CreatePasswordBox.PasswordRevealMode = PasswordRevealMode.Peek; CreateConfirmBox.PasswordRevealMode = PasswordRevealMode.Peek; };
+        panel.Children.Add(showBox);
+
+        return new ContentDialog
+        {
+            Title = "新建压缩包",
+            PrimaryButtonText = "开始压缩",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            Content = new ScrollViewer { Content = panel, MaxHeight = 520 },
+            XamlRoot = RootGrid.XamlRoot
+        };
+    }
+
+    private TextBox CreateNameBox = null!, CreateFileBox = null!;
+    private ComboBox CreateFormatBox = null!, CreateLevelBox = null!, CreateVolumeBox = null!;
+    private PasswordBox CreatePasswordBox = null!, CreateConfirmBox = null!;
+
+    private async Task<(bool Ok, string? Password)> AskPasswordAsync(string title, string message, bool confirm)
+    {
+        var box = new StackPanel { Spacing = 10 };
+        box.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 13 });
+        var pwd = new PasswordBox { Header = "密码", PlaceholderText = "输入密码" };
+        box.Children.Add(pwd);
+        PasswordBox? confirmBox = null;
+        if (confirm)
+        {
+            confirmBox = new PasswordBox { Header = "确认密码" };
+            box.Children.Add(confirmBox);
+        }
+        var show = new CheckBox { Content = "显示密码" };
+        show.Checked += (_, _) =>
+        {
+            pwd.PasswordRevealMode = PasswordRevealMode.Visible;
+            if (confirmBox is not null) confirmBox.PasswordRevealMode = PasswordRevealMode.Visible;
+        };
+        show.Unchecked += (_, _) =>
+        {
+            pwd.PasswordRevealMode = PasswordRevealMode.Peek;
+            if (confirmBox is not null) confirmBox.PasswordRevealMode = PasswordRevealMode.Peek;
+        };
+        box.Children.Add(show);
+
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            PrimaryButtonText = "确定",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            Content = box,
+            XamlRoot = RootGrid.XamlRoot
+        };
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary) return (false, null);
+        if (confirmBox is not null && pwd.Password != confirmBox.Password)
+        {
+            await ShowErrorAsync("密码不一致", "两次输入的密码不同，请重试。");
+            return (false, null);
+        }
+        return (true, pwd.Password);
+    }
+
+    private async Task ShowInfoAsync(string title, string message)
+    {
+        await new ContentDialog
+        {
+            Title = title, Content = message, CloseButtonText = "好",
+            XamlRoot = RootGrid.XamlRoot
+        }.ShowAsync();
+    }
+
+    private async Task ShowErrorAsync(string title, string message)
+    {
+        await new ContentDialog
+        {
+            Title = title, Content = message, CloseButtonText = "知道了",
+            XamlRoot = RootGrid.XamlRoot
+        }.ShowAsync();
+    }
+
+    private void InitializePicker(object picker)
+    {
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+    }
+
+    private async void OnOpenClick(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.Downloads };
+        foreach (var ext in ArchiveExtensions) picker.FileTypeFilter.Add(ext);
+        InitializePicker(picker);
+        var file = await picker.PickSingleFileAsync();
+        if (file is not null) await OpenArchiveAsync(file.Path);
+    }
+
+    private async void OnNewClick(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.Downloads };
+        picker.FileTypeFilter.Add("*");
+        InitializePicker(picker);
+        var file = await picker.PickSingleFileAsync();
+        if (file is not null) await CreateArchiveAsync(new[] { file.Path }, Path.GetFileNameWithoutExtension(file.Name));
+    }
+
+    private async void OnExtractClick(object sender, RoutedEventArgs e)
+    {
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Desktop };
+        picker.FileTypeFilter.Add("*");
+        InitializePicker(picker);
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null) return;
+        var selected = FileList.SelectedItems.OfType<ArchiveFileItem>()
+            .Where(i => i.FullPath is not null).Select(i => i.FullPath!).ToList();
+        await ExtractAsync(folder.Path, selected.Count > 0 ? selected : null);
+    }
+
+    private async void OnTestClick(object sender, RoutedEventArgs e)
+    {
+        if (_currentArchive is null || _busy) return;
+        SetBusy(true, "测试完整性…");
+        try
+        {
+            var result = await SevenZipRunner.TestAsync(_currentArchive, _currentPassword);
+            if (result.Success)
+                await ShowInfoAsync("完整性测试通过", "未发现 CRC 错误，压缩包完好。");
+            else
+                await ShowErrorAsync("完整性测试失败", result.FriendlyError ?? "发现损坏");
+            SetBusy(false, result.Success ? "测试通过" : "测试失败");
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync("测试失败", ex.Message);
+            SetBusy(false, "出错");
+        }
+    }
+
+    private async void OnPasswordClick(object sender, RoutedEventArgs e)
+    {
+        if (_currentArchive is null || _busy) return;
+        var ask = await AskPasswordAsync("设置当前压缩包密码", "用于后续解压与完整性测试，留空则清除。", false);
+        if (!ask.Ok) return;
+        _currentPassword = string.IsNullOrEmpty(ask.Password) ? null : ask.Password;
+        await OpenArchiveAsync(_currentArchive, _currentPassword);
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "打开压缩包 / 打包文件";
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        var items = await e.DataView.GetStorageItemsAsync();
+        var paths = items.OfType<IStorageItem>().Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
+        if (paths.Count == 0) return;
+        if (paths.Count == 1 && IsArchivePath(paths[0]))
+            await OpenArchiveAsync(paths[0]);
+        else
+            await CreateArchiveAsync(paths, Path.GetFileNameWithoutExtension(paths[0]));
+    }
+
+    private void ApplyFilter()
+    {
+        var query = SearchBox.Text.Trim();
+        _visibleFiles.Clear();
+        foreach (var item in _allFiles)
+        {
+            if (_filter != "全部文件" && item.TypeText != _filter) continue;
+            if (query.Length > 0 && !item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+            _visibleFiles.Add(item);
+        }
+        StatusText.Text = _currentArchive is null ? "就绪" : $"{_visibleFiles.Count} 项";
+        ExtractButton.IsEnabled = !_busy && _visibleFiles.Count > 0 && _currentArchive is not null;
+        PreviewButton.IsEnabled = !_busy && _visibleFiles.Count > 0 && _currentArchive is not null;
+    }
+
+    private void OnSearchChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+
+    private async void OnArchiveClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is string name) await OpenArchiveAsync(name, _currentPassword);
+    }
+
+    private void OnFilterClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is string name) { _filter = name; ApplyFilter(); }
+    }
+
+    private void OnThemeClick(object sender, RoutedEventArgs e)
+    {
+        RootGrid.RequestedTheme = RootGrid.RequestedTheme == ElementTheme.Dark
+            ? ElementTheme.Light
+            : ElementTheme.Dark;
+    }
+
+    // 仅 --demo 参数触发：生成示例加密包并在界面中打开，用于无人值守验收
+    public async Task RunDemoAsync()
+    {
+        var log = Path.Combine(Path.GetTempPath(), "BaleZip_demo.log");
+        void Trace(string s) => File.AppendAllText(log, DateTime.Now.ToString("HH:mm:ss.fff") + " " + s + "\n");
+        try
+        {
+            File.WriteAllText(log, "");
+            Trace("start");
+            var dir = Path.Combine(Path.GetTempPath(), "BaleZipDemo");
+            Directory.CreateDirectory(dir);
+            var src = Path.Combine(dir, "示例文件");
+            Directory.CreateDirectory(src);
+            await File.WriteAllTextAsync(Path.Combine(src, "封面说明.txt"), "BaleZip 示例 · 小肥鱼 🐳", Encoding.UTF8);
+            await File.WriteAllTextAsync(Path.Combine(src, "配色规范.css"), "body { color: #2563eb; }", Encoding.UTF8);
+            await File.WriteAllTextAsync(Path.Combine(src, "preview.js"), "console.log('BaleZip');", Encoding.UTF8);
+            await File.WriteAllTextAsync(Path.Combine(src, "授权说明.md"), "# BaleZip\n无广告 · 无联网", Encoding.UTF8);
+            Trace("files written");
+            var archive = Path.Combine(dir, "示例素材包.zip");
+            var created = await SevenZipRunner.CreateAsync(new CreateOptions(
+                archive, new[] { src }, "zip", 5, "balezip", null), null, CancellationToken.None);
+            Trace($"create ok={created.Success} err={created.FriendlyError}");
+            if (created.Success)
+            {
+                Trace("open archive");
+                await OpenArchiveAsync(archive, "balezip");
+                Trace("done");
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace("EXCEPTION: " + ex);
+            await ShowErrorAsync("演示失败", ex.Message);
+        }
+    }
+}
+
+public sealed class ArchiveFileItem
+{
+    public ArchiveFileItem(ArchiveEntry entry)
+    {
+        Name = Path.GetFileName(entry.Path.TrimEnd('/', '\\'));
+        FullPath = entry.Path;
+        SizeText = entry.SizeText;
+        PackedText = entry.PackedSize > 0 ? entry.PackedText : "—";
+        DateText = entry.Modified.Length >= 16 ? entry.Modified[..16] : entry.Modified;
+        CrcText = entry.Crc.Length > 8 ? entry.Crc[..8] : entry.Crc;
+        LockGlyph = entry.Encrypted ? "\uE72E" : "";
+        IconGlyph = entry.IsFolder ? "\uE8B7" : Classify(Name) == "图片" ? "\uE8B3" : "\uE8A5";
+        TypeText = Classify(Name);
+    }
+
+    private static string Classify(string name)
+    {
+        var ext = Path.GetExtension(name).ToLowerInvariant();
+        if (new[] { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svg" }.Contains(ext)) return "图片";
+        if (new[] { ".cs", ".js", ".ts", ".css", ".html", ".py", ".cpp", ".c", ".h", ".java", ".go", ".rs", ".json", ".xml" }.Contains(ext)) return "代码";
+        if (new[] { ".pdf", ".txt", ".md", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv" }.Contains(ext)) return "文档";
+        return "其他";
+    }
+
+    public string Name { get; }
+    public string? FullPath { get; }
+    public string SizeText { get; }
+    public string PackedText { get; }
+    public string DateText { get; }
+    public string CrcText { get; }
+    public string LockGlyph { get; }
+    public string IconGlyph { get; }
+    public string TypeText { get; }
+}

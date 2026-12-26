@@ -1,0 +1,59 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI.Xaml;
+using WinRT.Interop;
+
+namespace BaleZip;
+
+public partial class App : Application
+{
+    private Window? _window;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    public App()
+    {
+        InitializeComponent();
+    }
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        if (Environment.GetCommandLineArgs().Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)))
+        {
+            _ = RunSelfTestAsync();
+            return;
+        }
+
+        _window = new MainWindow();
+        _window.Activate();
+
+        // 标题栏与任务栏使用专属图标
+        try
+        {
+            var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "BaleZip.ico");
+            if (File.Exists(ico)) _window.AppWindow.SetIcon(ico);
+        }
+        catch { /* 图标缺失时沿用默认 */ }
+
+        // 直接用物理像素设置窗口尺寸，避开 AppWindow.Resize 在高 DPI 下的换算偏差
+        var hwnd = WindowNative.GetWindowHandle(_window);
+        SetWindowPos(hwnd, IntPtr.Zero, 100, 80, 1900, 1200, 0x0004 /* SWP_NOZORDER */);
+
+        if (Environment.GetCommandLineArgs().Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase)))
+            _ = ((MainWindow)_window).RunDemoAsync();
+    }
+
+    private static async Task RunSelfTestAsync()
+    {
+        try
+        {
+            var report = await SevenZipRunner.SelfTestAsync();
+            File.WriteAllText(Path.Combine(Path.GetTempPath(), "BaleZip_selftest.txt"), report);
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(Path.Combine(Path.GetTempPath(), "BaleZip_selftest.txt"), "EXCEPTION: " + ex);
+        }
+        Environment.Exit(0);
+    }
+}
