@@ -81,7 +81,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task OpenArchiveAsync(string path, string? password = null)
+    public async Task OpenArchiveAsync(string path, string? password = null)
     {
         if (_busy) return;
         if (!File.Exists(path))
@@ -386,14 +386,15 @@ public sealed partial class MainWindow : Window
         var choice = await dialog.ShowAsync();
         if (choice != ContentDialogResult.Primary) return;
 
-        var archivePath = Path.Combine(CreateNameBox.Text.Trim(),
-            CreateFileBox.Text.Trim() + (CreateVolumeBox.SelectedIndex > 0 ? ".001" : ""));
-        if (!Path.IsPathFullyQualified(archivePath))
-            archivePath = Path.Combine(inputs[0].StartsWith(Path.DirectorySeparatorChar)
-                ? Path.GetDirectoryName(inputs[0]) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop)
-                : Environment.GetFolderPath(Environment.SpecialFolder.Desktop), archivePath);
-
         var format = CreateFormatBox.SelectedIndex == 0 ? "7z" : "zip";
+        var formatExt = format == "7z" ? ".7z" : ".zip";
+        var ext = CreateVolumeBox.SelectedIndex > 0 ? formatExt + ".001" : formatExt;
+        var name = CleanArchiveName(CreateFileBox.Text.Trim());
+        var archivePath = Path.Combine(CreateNameBox.Text.Trim(), name + ext);
+        if (!Path.IsPathFullyQualified(archivePath))
+            archivePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), archivePath);
+        if (File.Exists(archivePath)) archivePath = UniqueFile(archivePath);
+
         var level = CreateLevelBox.SelectedIndex switch { 0 => 1, 1 => 5, 2 => 7, _ => 9 };
         var password = CreatePasswordBox.Password.Length > 0 ? CreatePasswordBox.Password : null;
         var volume = CreateVolumeBox.SelectedIndex > 0 ? CreateVolumeBox.SelectedValue as string : null;
@@ -404,22 +405,56 @@ public sealed partial class MainWindow : Window
             var result = await SevenZipRunner.CreateAsync(
                 new CreateOptions(archivePath, inputs, format, level, password, volume),
                 MakeProgress("压缩"), CancellationToken.None);
+            // 先复位 busy / 进度条，再弹任何对话框，否则「压缩完成」与「压缩中…」会同时出现，
+            // 且后续 OpenArchiveAsync 会被 _busy 挡住。
+            SetBusy(false, result.Success ? "压缩完成" : "压缩失败");
             if (!result.Success)
             {
                 await ShowErrorAsync("压缩失败", result.FriendlyError ?? "未知错误");
-                SetBusy(false, "压缩失败");
                 return;
             }
-            var actual = volume is not null && archivePath.EndsWith(".001", StringComparison.OrdinalIgnoreCase)
-                ? archivePath : archivePath.Replace(".001", format == "7z" ? ".7z" : ".zip", StringComparison.OrdinalIgnoreCase);
-            await ShowInfoAsync("压缩完成", $"已生成：\n{actual}");
-            await OpenArchiveAsync(actual, password);
+            var done = new ContentDialog
+            {
+                Title = "压缩完成",
+                Content = $"已生成：\n{archivePath}",
+                PrimaryButtonText = "打开压缩包",
+                CloseButtonText = "好",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot
+            };
+            if (await done.ShowAsync() == ContentDialogResult.Primary)
+                await OpenArchiveAsync(archivePath, password);
         }
         catch (Exception ex)
         {
-            await ShowErrorAsync("压缩失败", ex.Message);
             SetBusy(false, "出错");
+            await ShowErrorAsync("压缩失败", ex.Message);
         }
+    }
+
+    /// <summary>清理用户输入 / 拖入项推导出的名字：非法字符、超长、尾部 GUID 噪音。</summary>
+    private static string CleanArchiveName(string raw)
+    {
+        var name = raw.Trim().TrimEnd('.', ' ');
+        foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+        // 形如 "_1c73b348 - e8b6 - 47d6 - 84b0 - 6dbacbe28268" 的同步/下载工具尾巴
+        name = System.Text.RegularExpressions.Regex.Replace(name,
+            @"[\s_\-]*[0-9a-fA-F]{8}(\s*-\s*[0-9a-fA-F]{4}){3}\s*-\s*[0-9a-fA-F]{12}\s*$", string.Empty).Trim();
+        if (name.Length > 80) name = name[..80].TrimEnd(' ', '-', '_');
+        return string.IsNullOrEmpty(name) ? "新建压缩包" : name;
+    }
+
+    private static string UniqueFile(string path)
+    {
+        var dir = Path.GetDirectoryName(path) ?? string.Empty;
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var ext = Path.GetExtension(path);
+        for (var n = 2; n < 1000; n++)
+        {
+            var candidate = Path.Combine(dir, $"{stem} ({n}){ext}");
+            if (!File.Exists(candidate)) return candidate;
+        }
+        return Path.Combine(dir, $"{stem} ({DateTime.Now:HHmmss}){ext}");
     }
 
     private ContentDialog BuildCreateDialog(IReadOnlyList<string> inputs, string? suggestedName)
@@ -445,15 +480,15 @@ public sealed partial class MainWindow : Window
 
         CreateFileBox = new TextBox
         {
-            Header = "压缩包名称（不含扩展名）",
-            Text = string.IsNullOrEmpty(suggestedName) ? "新建压缩包" : suggestedName
+            Header = "压缩包名称（自动补扩展名）",
+            Text = CleanArchiveName(suggestedName ?? string.Empty)
         };
         panel.Children.Add(CreateFileBox);
 
         var formatRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        CreateFormatBox = new ComboBox { Header = "格式", Width = 140, SelectedIndex = 0 };
-        CreateFormatBox.Items.Add("7z（推荐）");
-        CreateFormatBox.Items.Add("ZIP（通用）");
+        CreateFormatBox = new ComboBox { Header = "格式", Width = 140, SelectedIndex = 1 };
+        CreateFormatBox.Items.Add("7z（高压缩比）");
+        CreateFormatBox.Items.Add("ZIP（通用，默认）");
         CreateLevelBox = new ComboBox { Header = "压缩级别", Width = 140, SelectedIndex = 1 };
         CreateLevelBox.Items.Add("快速");
         CreateLevelBox.Items.Add("均衡");

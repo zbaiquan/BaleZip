@@ -93,6 +93,7 @@ jobs:
           $report = Get-Content $reportPath -Raw
           Write-Output $report
           if ($report -notmatch 'content-match: True' -or $report -notmatch 'test: ok=True' -or $report -notmatch 'single-extract: ok=True') { throw '7-Zip kernel self-test failed' }
+          if ($report -notmatch 'directory-pack: ok=True' -or $report -notmatch 'directory-roundtrip: ok=True nested=nested-file') { throw 'Directory round-trip self-test failed' }
           $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
           Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "BaleZip exited immediately with code $($p.ExitCode)" }
@@ -104,6 +105,17 @@ jobs:
           if ($up.HasExited) { throw "BaleZip uninstall UI exited immediately with code $($up.ExitCode)" }
           Stop-Process -Id $up.Id -Force
           Write-Output 'Smoke test OK: uninstall UI started.'
+          # File association / "Open with" passes the archive as argv[1]: "BaleZip.exe" "%1".
+          $sampleTxt = Join-Path $env:TEMP 'BaleZip_open_smoke.txt'
+          $sample = Join-Path $env:TEMP 'BaleZip_open_smoke.zip'
+          Remove-Item $sample -Force -ErrorAction SilentlyContinue
+          Set-Content -LiteralPath $sampleTxt -Value 'hello'
+          Compress-Archive -LiteralPath $sampleTxt -DestinationPath $sample -Force
+          $op = Start-Process -FilePath $exe -WorkingDirectory $wd -ArgumentList ('"' + $sample + '"') -PassThru
+          Start-Sleep -Seconds 6
+          if ($op.HasExited) { throw 'BaleZip exited immediately when opened with an archive path' }
+          Stop-Process -Id $op.Id -Force
+          Write-Output 'Smoke test OK: command-line archive open started.'
 
       - name: Pack portable zip
         shell: pwsh
@@ -144,7 +156,8 @@ jobs:
             - `Portable.zip`：绿色便携，解压后直接双击 `BaleZip.exe`，不留开始菜单项
 
             **能力**：ZIP / 7z / TAR / GZ / XZ / 分卷、AES 密码、CRC 校验、中文路径、拖拽、明暗主题；
-            新建压缩包支持多选文件，点「解压」可选同名文件夹（智能避免多套一层）/ 当前文件夹 / 自选位置，
+            新建压缩包默认 ZIP、支持一次多选文件与文件夹（自动补扩展名、名称清理、同名不覆盖），
+            双击已关联的文件即可直接列包；点「解压」可选同名文件夹（智能避免多套一层）/ 当前文件夹 / 自选位置，
             完成后一键打开目标文件夹；双击列表条目或点「预览」可在窗口内看文本 / 代码 / 图片，
             也能一键交给系统默认软件打开。
             安装版开始菜单有「Uninstall BaleZip」：中文图形界面一键卸载，自动清理程序文件、快捷方式、

@@ -45,9 +45,20 @@ public partial class App : Application
         else
             SetWindowPos(hwnd, IntPtr.Zero, 100, 80, 1900, 1200, 0x0004 /* SWP_NOZORDER */);
 
-        if (_window is MainWindow main &&
-            Environment.GetCommandLineArgs().Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase)))
-            _ = main.RunDemoAsync();
+        if (_window is MainWindow main)
+        {
+            var cli = Environment.GetCommandLineArgs();
+            if (cli.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase)))
+                _ = main.RunDemoAsync();
+            else
+            {
+                // 文件关联 / 右键「打开方式」/ 命令行双击都会走 "BaleZip.exe" "%1"。
+                // 取第一个真实存在的文件参数，直接打开，而不是只弹一个空窗口。
+                var target = cli.Skip(1).FirstOrDefault(a =>
+                    !a.StartsWith("--", StringComparison.Ordinal) && File.Exists(a));
+                if (target is not null) _ = main.OpenArchiveAsync(target);
+            }
+        }
     }
 
     private static async Task RunSelfTestAsync()

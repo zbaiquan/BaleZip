@@ -160,12 +160,13 @@ public static class SevenZipRunner
                 };
                 compressor.Compressing += (_, e) => progress?.Report(e.PercentDone);
 
-                var inputs = options.Inputs.Select(Path.GetFullPath).ToArray();
-                var pwd = options.Password ?? string.Empty;
-                if (pwd.Length > 0)
-                    compressor.CompressFilesEncrypted(baseName, pwd, inputs);
-                else
-                    compressor.CompressFiles(baseName, inputs);
+                // CompressFiles 只吃文件路径，传文件夹会漏内容 / 报错。
+                // 用 FileDictionary 展开目录并保留包内相对路径，文件与文件夹可混选。
+                var dict = BuildFileDictionary(options.Inputs);
+                if (dict.Count == 0)
+                    return new CommandResult(false, 1, string.Empty, string.Empty,
+                        "没有可压缩的文件（所选项目为空或全是空文件夹）");
+                compressor.CompressFileDictionary(dict, baseName, options.Password ?? string.Empty);
 
                 var produced = volume > 0 ? baseName : options.ArchivePath;
                 if (volume > 0 && isZip && File.Exists(produced))
@@ -176,6 +177,41 @@ public static class SevenZipRunner
             }
             catch (Exception ex) { return Fail(ex); }
         }, ct);
+
+    /// <summary>包内条目名 -> 磁盘文件绝对路径；目录递归展开，重名自动加 (2)。</summary>
+    private static Dictionary<string, string> BuildFileDictionary(IReadOnlyList<string> inputs)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in inputs)
+        {
+            var path = Path.GetFullPath(raw);
+            if (Directory.Exists(path))
+            {
+                var root = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var rootName = Path.GetFileName(root);
+                foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                {
+                    var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+                    AddEntry(dict, rootName + "/" + rel, file);
+                }
+            }
+            else if (File.Exists(path))
+            {
+                AddEntry(dict, Path.GetFileName(path), path);
+            }
+        }
+        return dict;
+    }
+
+    private static void AddEntry(Dictionary<string, string> dict, string entry, string file)
+    {
+        var name = entry;
+        var ext = Path.GetExtension(entry);
+        var stem = entry[..^ext.Length];
+        for (var n = 2; dict.ContainsKey(name); n++)
+            name = $"{stem} ({n}){ext}";
+        dict[name] = file;
+    }
 
     private static ArchiveEntry ToEntry(ArchiveFileInfo fi) => new(
         fi.FileName,
@@ -351,6 +387,22 @@ public static class SevenZipRunner
             var zipCreated = await CreateAsync(new CreateOptions(
                 zip, new[] { srcFile }, "zip", 5, "ZipPwd", null), null, CancellationToken.None);
             log.AppendLine($"zip: ok={zipCreated.Success} err={zipCreated.FriendlyError}");
+
+            // 文件夹输入（拖拽 / 多选常见路径）：展开目录、保留包内相对路径、无密码也能读
+            var folder = Path.Combine(root, "待打包 文件夹");
+            Directory.CreateDirectory(Path.Combine(folder, "子目录"));
+            await File.WriteAllTextAsync(Path.Combine(folder, "根文件.txt"), "root-file", Encoding.UTF8);
+            await File.WriteAllTextAsync(Path.Combine(folder, "子目录", "里面.txt"), "nested-file", Encoding.UTF8);
+            var folderZip = Path.Combine(root, "文件夹打包.zip");
+            var fc = await CreateAsync(new CreateOptions(
+                folderZip, new[] { folder }, "zip", 5, null, null), null, CancellationToken.None);
+            log.AppendLine($"directory-pack: ok={fc.Success} err={fc.FriendlyError}");
+            var fl = await ListAsync(folderZip, null);
+            log.AppendLine($"directory-list: ok={fl.Success} count={fl.Entries.Count} paths={string.Join("|", fl.Entries.Select(e => e.Path))}");
+            var fout = Path.Combine(root, "文件夹解压");
+            var fe = await ExtractAsync(folderZip, fout, null, null, null);
+            var nested = Path.Combine(fout, "待打包 文件夹", "子目录", "里面.txt");
+            log.AppendLine($"directory-roundtrip: ok={fe.Success} nested={(File.Exists(nested) ? await File.ReadAllTextAsync(nested, Encoding.UTF8) : "missing")}");
 
             var zipVol = Path.Combine(root, "分卷测试.zip.001");
             var zv = await CreateAsync(new CreateOptions(
