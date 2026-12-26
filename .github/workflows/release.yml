@@ -21,9 +21,10 @@ jobs:
   build-and-release:
     runs-on: windows-latest
     steps:
+      # Do not set fetch-tags: on a tag push it collides with checkout's own
+      # +<sha>:refs/tags/<tag> refspec ("Cannot fetch both ... to refs/tags/...").
+      # The version step reads remote tags with git ls-remote, so local tags are unnecessary.
       - uses: actions/checkout@v4
-        with:
-          fetch-tags: true
 
       - name: Derive version (auto-increment on manual run)
         id: ver
