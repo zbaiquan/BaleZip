@@ -34,8 +34,9 @@
                 <Button x:Name="OpenButton" Content="打开压缩包"
                         Style="{StaticResource AccentButtonStyle}" Click="OnOpenClick" />
                 <Button x:Name="NewButton" Content="新建压缩包" Click="OnNewClick" />
-                <Button x:Name="ExtractButton" Content="解压所选"
-                        IsEnabled="False" Click="OnExtractClick" />
+                <Button x:Name="ExtractButton" Content="解压"
+                        IsEnabled="False" Click="OnExtractClick"
+                        ToolTipService.ToolTip="一键解压到同名文件夹，或选择其他位置" />
                 <Button x:Name="PreviewButton" Content="预览"
                         IsEnabled="False" Click="OnPreviewClick"
                         ToolTipService.ToolTip="查看选中文件内容，也可直接双击列表条目" />

@@ -167,7 +167,24 @@ public sealed partial class MainWindow : Window
                 SetBusy(false, "解压失败");
                 return;
             }
-            await ShowInfoAsync("解压完成", $"已解压到：\n{outputDir}");
+            var done = new ContentDialog
+            {
+                Title = "解压完成",
+                Content = $"已解压到：\n{outputDir}",
+                PrimaryButtonText = "打开文件夹",
+                CloseButtonText = "好",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot
+            };
+            if (await done.ShowAsync() == ContentDialogResult.Primary)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{outputDir}\"")
+                    { UseShellExecute = true });
+                }
+                catch { /* 资源管理器不可用时忽略 */ }
+            }
             SetBusy(false, "解压完成");
         }
         catch (Exception ex)
@@ -554,23 +571,103 @@ public sealed partial class MainWindow : Window
 
     private async void OnNewClick(object sender, RoutedEventArgs e)
     {
-        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.Downloads };
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.Downloads, CommitButtonText = "打包所选" };
         picker.FileTypeFilter.Add("*");
         InitializePicker(picker);
-        var file = await picker.PickSingleFileAsync();
-        if (file is not null) await CreateArchiveAsync(new[] { file.Path }, Path.GetFileNameWithoutExtension(file.Name));
+        // 支持 Ctrl / Shift 多选，也可直接把多个文件拖进窗口
+        var files = await picker.PickMultipleFilesAsync();
+        if (files.Count == 0) return;
+        var paths = files.Select(f => f.Path).ToList();
+        var suggested = paths.Count == 1
+            ? Path.GetFileNameWithoutExtension(files[0].Name)
+            : Path.GetFileName(Path.GetDirectoryName(paths[0]) ?? string.Empty);
+        await CreateArchiveAsync(paths, string.IsNullOrEmpty(suggested) ? "新建压缩包" : suggested);
     }
 
-    private async void OnExtractClick(object sender, RoutedEventArgs e)
+    // ---- 解压目标：对齐主流软件的三条路径 -------------------------------
+    private void OnExtractClick(object sender, RoutedEventArgs e)
     {
-        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Desktop };
+        if (_currentArchive is null || _busy) return;
+        var archiveDir = Path.GetDirectoryName(_currentArchive)
+                         ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        var baseName = GetArchiveBaseName();
+
+        var menu = new MenuFlyout();
+
+        var smart = new MenuFlyoutItem { Text = $"解压到「{baseName}」（推荐）" };
+        smart.Click += (_, _) => _ = ExtractToSmartFolderAsync(archiveDir, baseName);
+        menu.Items.Add(smart);
+
+        var here = new MenuFlyoutItem { Text = "解压到当前文件夹（压缩包所在目录）" };
+        here.Click += (_, _) => _ = ExtractToFolderAsync(archiveDir);
+        menu.Items.Add(here);
+
+        var browse = new MenuFlyoutItem { Text = "解压到…（自选位置）" };
+        browse.Click += (_, _) => _ = ExtractBrowseAsync();
+        menu.Items.Add(browse);
+
+        menu.ShowAt(ExtractButton);
+    }
+
+    private string GetArchiveBaseName()
+    {
+        var name = Path.GetFileName(_currentArchive ?? "archive");
+        foreach (var ext in new[] { ".tar.gz", ".tar.xz", ".tar.bz2" })
+            if (name.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                return name[..^ext.Length];
+        var stripped = Path.GetFileNameWithoutExtension(name);
+        return string.IsNullOrEmpty(stripped) ? "解压结果" : stripped;
+    }
+
+    /// <summary>
+    /// 同类压缩软件「智能解压至此」/ PeaZip「Smart new folder」的规则：
+    /// 包内只有一个顶层文件夹时不再额外套一层，避免出现 包名/包名 的嵌套；
+    /// 其它情况建同名文件夹，已存在则依次用 (2)(3) 递增，绝不覆盖旧目录。
+    /// </summary>
+    private Task ExtractToSmartFolderAsync(string archiveDir, string baseName)
+    {
+        var paths = _allFiles.Select(i => (i.FullPath ?? i.Name).Replace('\\', '/').TrimStart('/')).ToList();
+        var roots = paths.Where(p => p.Length > 0)
+                         .Select(p => p.Split('/')[0])
+                         .Distinct(StringComparer.OrdinalIgnoreCase)
+                         .ToList();
+        var singleRootFolder = roots.Count == 1 && paths.Any(p => p.Contains('/'));
+        return ExtractToFolderAsync(singleRootFolder ? archiveDir : UniqueFolder(archiveDir, baseName));
+    }
+
+    private static string UniqueFolder(string parent, string name)
+    {
+        var candidate = Path.Combine(parent, name);
+        if (!Directory.Exists(candidate) && !File.Exists(candidate)) return candidate;
+        for (var n = 2; n < 1000; n++)
+        {
+            candidate = Path.Combine(parent, $"{name} ({n})");
+            if (!Directory.Exists(candidate) && !File.Exists(candidate)) return candidate;
+        }
+        return Path.Combine(parent, $"{name} ({DateTime.Now:HHmmss})");
+    }
+
+    private async Task ExtractBrowseAsync()
+    {
+        var picker = new FolderPicker
+        {
+            SuggestedStartLocation = PickerLocationId.Desktop,
+            CommitButtonText = "解压到这里"
+        };
         picker.FileTypeFilter.Add("*");
         InitializePicker(picker);
         var folder = await picker.PickSingleFolderAsync();
         if (folder is null) return;
+        await ExtractToFolderAsync(folder.Path);
+    }
+
+    private async Task ExtractToFolderAsync(string outputDir)
+    {
         var selected = FileList.SelectedItems.OfType<ArchiveFileItem>()
             .Where(i => i.FullPath is not null).Select(i => i.FullPath!).ToList();
-        await ExtractAsync(folder.Path, selected.Count > 0 ? selected : null);
+        try { Directory.CreateDirectory(outputDir); }
+        catch (Exception ex) { await ShowErrorAsync("解压失败", "无法创建目标文件夹：" + ex.Message); return; }
+        await ExtractAsync(outputDir, selected.Count > 0 ? selected : null);
     }
 
     private async void OnTestClick(object sender, RoutedEventArgs e)
