@@ -24,6 +24,8 @@ public sealed partial class MainWindow : Window
     private string? _currentPassword;
     private bool _currentArchiveEncrypted;
     private bool _busy;
+    private int _progressGeneration;
+    private (string Verb, IReadOnlyList<string> Paths)? _pendingShell;
 
     private static readonly string[] ArchiveExtensions =
         { ".zip", ".7z", ".tar", ".gz", ".xz", ".bz2", ".wim", ".001" };
@@ -41,6 +43,15 @@ public sealed partial class MainWindow : Window
         StatusRight.Text = "就绪";
         KernelText.Text = "内核：7-Zip SDK 26.06 · 进程内";
         UpdatePasswordButton();
+        // 右键菜单在窗口刚 Activate 时就会下命令，XamlRoot 尚未就绪会弹不出 ContentDialog；
+        // 统一排队到 Loaded 之后再执行。
+        RootGrid.Loaded += (_, _) =>
+        {
+            if (_pendingShell is null) return;
+            var pending = _pendingShell.Value;
+            _pendingShell = null;
+            _ = RunShellCommandAsync(pending.Verb, pending.Paths);
+        };
         Closed += (_, _) => CleanPreviewDir();
     }
 
@@ -54,10 +65,14 @@ public sealed partial class MainWindow : Window
 
     private IProgress<int> MakeProgress(string label)
     {
+        // 捕捉当前操作代号：压缩结束后在途的 100% 回调可能才排到 UI 队列，
+        // 若不拦截会把复位后的状态栏又写回「压缩中…」+ 满格进度条。
+        var generation = _progressGeneration;
         return new Progress<int>(pct =>
         {
             DispatcherQueue.TryEnqueue(() =>
             {
+                if (generation != _progressGeneration || !_busy) return;
                 Progress.Visibility = Visibility.Visible;
                 Progress.Value = pct;
                 StatusRight.Text = $"{label} {pct}%";
@@ -69,6 +84,7 @@ public sealed partial class MainWindow : Window
     private void SetBusy(bool value, string status)
     {
         _busy = value;
+        if (!value) _progressGeneration++; // 作废本次操作所有在途进度回调
         OpenButton.IsEnabled = !value;
         NewButton.IsEnabled = !value;
         ExtractButton.IsEnabled = !value && _visibleFiles.Count > 0 && _currentArchive is not null;
@@ -401,6 +417,14 @@ public sealed partial class MainWindow : Window
         var choice = await dialog.ShowAsync();
         if (choice != ContentDialogResult.Primary) return;
 
+        // 以对话框里增删后的列表为准，而不是最初传入的选中项。
+        var finalInputs = _createInputs.Select(i => i.FullPath).ToList();
+        if (finalInputs.Count == 0)
+        {
+            await ShowInfoAsync("没有文件", "请先添加要打包的文件或文件夹。");
+            return;
+        }
+
         var format = CreateFormatBox.SelectedIndex == 0 ? "7z" : "zip";
         var formatExt = format == "7z" ? ".7z" : ".zip";
         var ext = CreateVolumeBox.SelectedIndex > 0 ? formatExt + ".001" : formatExt;
@@ -418,7 +442,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var result = await SevenZipRunner.CreateAsync(
-                new CreateOptions(archivePath, inputs, format, level, password, volume),
+                new CreateOptions(archivePath, finalInputs, format, level, password, volume),
                 MakeProgress("压缩"), CancellationToken.None);
             // 先复位 busy / 进度条，再弹任何对话框，否则「压缩完成」与「压缩中…」会同时出现，
             // 且后续 OpenArchiveAsync 会被 _busy 挡住。
@@ -448,6 +472,16 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
+    /// 由 App.OnLaunched 调用：窗口未 Loaded 时先排队，Loaded 后再执行，
+    /// 避免 ContentDialog 在 XamlRoot 就绪前 ShowAsync 静默失败。
+    /// </summary>
+    public void QueueShellCommand(string verb, IReadOnlyList<string> paths)
+    {
+        if (RootGrid.IsLoaded) _ = RunShellCommandAsync(verb, paths);
+        else _pendingShell = (verb, paths);
+    }
+
+    /// <summary>
     /// 右键菜单 / 命令行动词入口（对齐 同类压缩软件 的快速操作），不弹文件选择器。
     /// --compress-zip / --compress-7z：全部选中项打成一个「所在文件夹名.zip / .7z」
     /// --compress-each：每个选中项各自打成一个「名字.zip」
@@ -466,6 +500,12 @@ public sealed partial class MainWindow : Window
                 await QuickCompressAsync(paths, "zip", true);
                 break;
             case "--new-archive":
+                if (paths.Count == 0)
+                {
+                    await ShowInfoAsync("没有选中文件",
+                        "请先在资源管理器里选中文件或文件夹，再从右键菜单点「新建压缩包 (BaleZip)…」。\n也可以在本窗口点「新建压缩包」手动挑选。");
+                    break;
+                }
                 await CreateArchiveAsync(paths, SuggestArchiveName(paths));
                 break;
             case "--checksum":
@@ -478,6 +518,13 @@ public sealed partial class MainWindow : Window
     {
         if (inputs.Count == 0) return "新建压缩包";
         var first = inputs[0];
+        // 多选时用「所在文件夹名」当包名（对齐 同类压缩软件 的 Desktop.zip），单选时用文件名。
+        if (inputs.Count > 1)
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(first.TrimEnd(Path.DirectorySeparatorChar)));
+            var folder = string.IsNullOrEmpty(dir) ? "" : new DirectoryInfo(dir).Name;
+            return string.IsNullOrEmpty(folder) ? "新建压缩包" : folder;
+        }
         var name = Path.GetFileNameWithoutExtension(first.TrimEnd(Path.DirectorySeparatorChar));
         return string.IsNullOrEmpty(name)
             ? new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(first))!).Name
@@ -607,19 +654,88 @@ public sealed partial class MainWindow : Window
         return Path.Combine(dir, $"{stem} ({DateTime.Now:HHmmss}){ext}");
     }
 
+    private sealed class CreateInputItem
+    {
+        public string Name { get; init; } = "";
+        public string FullPath { get; init; } = "";
+    }
+
+    private ObservableCollection<CreateInputItem> _createInputs = new();
+
     private ContentDialog BuildCreateDialog(IReadOnlyList<string> inputs, string? suggestedName)
     {
         var panel = new StackPanel { Spacing = 10 };
-        var inputText = string.Join("\n", inputs.Take(6).Select(Path.GetFileName));
-        if (inputs.Count > 6) inputText += $"\n… 共 {inputs.Count} 项";
+        _createInputs = new ObservableCollection<CreateInputItem>(inputs.Select(p => new CreateInputItem
+        {
+            Name = Path.GetFileName(p.TrimEnd(Path.DirectorySeparatorChar)),
+            FullPath = p
+        }));
 
         panel.Children.Add(new TextBlock
         {
-            Text = "将打包：" + inputText,
+            Text = "添加文件到压缩文件（右键菜单带入的选中项已自动填好，可增删）",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
         });
+
+        var list = new ListView
+        {
+            Height = 148,
+            ItemsSource = _createInputs,
+            DisplayMemberPath = "Name",
+            SelectionMode = ListViewSelectionMode.Extended,
+            BorderThickness = new Thickness(1),
+            BorderBrush = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"]
+        };
+        panel.Children.Add(list);
+
+        var pathText = new TextBlock
+        {
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        };
+        panel.Children.Add(pathText);
+
+        var buttonRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        var removeBtn = new Button { Content = "删除(D)", IsEnabled = false };
+        var addBtn = new Button { Content = "添加(A)" };
+        list.SelectionChanged += (_, _) =>
+        {
+            pathText.Text = (list.SelectedItem as CreateInputItem)?.FullPath ?? "";
+            removeBtn.IsEnabled = list.SelectedItems.Count > 0;
+        };
+        removeBtn.Click += (_, _) =>
+        {
+            foreach (var item in list.SelectedItems.OfType<CreateInputItem>().ToList())
+                _createInputs.Remove(item);
+            pathText.Text = "";
+        };
+        addBtn.Click += async (_, _) =>
+        {
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads,
+                CommitButtonText = "添加"
+            };
+            picker.FileTypeFilter.Add("*");
+            InitializePicker(picker);
+            var picked = await picker.PickMultipleFilesAsync();
+            foreach (var f in picked)
+            {
+                if (_createInputs.Any(i => string.Equals(i.FullPath, f.Path, StringComparison.OrdinalIgnoreCase))) continue;
+                _createInputs.Add(new CreateInputItem { Name = f.Name, FullPath = f.Path });
+            }
+        };
+        buttonRow.Children.Add(addBtn);
+        buttonRow.Children.Add(removeBtn);
+        panel.Children.Add(buttonRow);
 
         CreateNameBox = new TextBox
         {

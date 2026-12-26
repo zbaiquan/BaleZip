@@ -60,7 +60,7 @@ public partial class App : Application
                 .Where(a => File.Exists(a) || Directory.Exists(a))
                 .ToList();
             if (verb is not null)
-                _ = main.RunShellCommandAsync(verb.ToLowerInvariant(), paths);
+                main.QueueShellCommand(verb.ToLowerInvariant(), paths);
             else if (cli.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase)))
                 _ = main.RunDemoAsync();
             else
