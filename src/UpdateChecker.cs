@@ -41,6 +41,24 @@ public static class UpdateChecker
     public static string UpdatesDirectory => Path.Combine(
         Path.GetDirectoryName(AppSettings.ConfigPath) ?? Path.GetTempPath(), "updates");
 
+    private static bool TryPrepare(string dir)
+    {
+        try { Directory.CreateDirectory(dir); return true; }
+        catch { return false; }
+    }
+
+    /// <summary>优先用配置目录下的 updates；若无写权限则回退到用户本地目录，绝不写 Program Files。</summary>
+    internal static string WritableUpdatesDirectory()
+    {
+        var preferred = UpdatesDirectory;
+        if (TryPrepare(preferred)) return preferred;
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var fallback = Path.Combine(string.IsNullOrEmpty(local) ? Path.GetTempPath() : local, "BaleZip", "updates");
+        if (!string.Equals(preferred, fallback, StringComparison.OrdinalIgnoreCase) && TryPrepare(fallback))
+            return fallback;
+        return preferred;
+    }
+
     private static string FormatVersion(Version? v) =>
         v is null ? "1.0.0" : $"{Math.Max(0, v.Major)}.{Math.Max(0, v.Minor)}.{Math.Max(0, v.Build)}";
 
@@ -133,8 +151,7 @@ public static class UpdateChecker
         if (!info.SetupUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Unexpected download URL");
 
-        var dir = UpdatesDirectory;
-        Directory.CreateDirectory(dir);
+        var dir = WritableUpdatesDirectory();
         // 只清理本程序之前下载的同类安装包，不碰用户文件。
         foreach (var old in Directory.EnumerateFiles(dir, "BaleZip-*-Setup.exe"))
         {
@@ -224,7 +241,12 @@ public static class UpdateChecker
             lines.Add("update release-parse: EXCEPTION " + ex.Message);
         }
         lines.Add($"update on-demand-only: true");
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        var outsidePf = !AppSettings.IsUnder(UpdatesDirectory, pf) && !AppSettings.IsUnder(UpdatesDirectory, pf86);
+        lines.Add($"update directory-outside-program-files: {outsidePf}");
         lines.Add($"update directory: {UpdatesDirectory}");
+        if (!outsidePf) throw new InvalidOperationException("Update directory must not be inside Program Files");
         return string.Join(Environment.NewLine, lines);
     }
 }

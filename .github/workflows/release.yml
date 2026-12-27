@@ -117,6 +117,7 @@ jobs:
           if ($report -notmatch 'update setup-asset-select: True' -or $report -notmatch 'update reject-insecure-url: True') { throw 'Update checker assertions failed' }
           if ($report -notmatch 'update on-demand-only: true' -or $report -notmatch 'settings updates-default-off: True') { throw 'Update check must stay opt-in' }
           if ($report -notmatch '4k150: inside=True min=True default-kept=True \[100,80 1900x1200\]' -or $report -notmatch '1080p100: inside=True min=True default-kept=n/a') { throw 'Window bounds assertions failed' }
+          if ($report -notmatch 'settings path-outside-program-files: True' -or $report -notmatch 'settings portable-marker-guards: True' -or $report -notmatch 'update directory-outside-program-files: True') { throw 'Writable config/update directory assertions failed' }
           $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
           Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "BaleZip exited immediately with code $($p.ExitCode)" }
@@ -166,6 +167,8 @@ jobs:
           Copy-Item "packaging\Portable-README.txt" "publish\启动说明.txt" -Force
           if (Test-Path 'publish\*.cmd') { throw 'Portable package must not contain cmd launchers' }
           Compress-Archive -Path "publish\*" -DestinationPath "dist\BaleZip-${{ steps.ver.outputs.version }}-Portable.zip" -Force
+          # 便携版标记文件只进 zip，不能留在安装版载荷里，否则安装版会被误判为便携版。
+          Remove-Item "publish\启动说明.txt" -Force
 
       - name: Install Inno Setup 6
         shell: pwsh
@@ -187,6 +190,7 @@ jobs:
             if (-not $code.Contains($guard)) { throw "Installer missing shell-safe guard: $guard" }
           }
           if ($code -match 'CloseApplications=yes') { throw 'Installer must not let Restart Manager terminate explorer' }
+          if (Test-Path 'publish\启动说明.txt') { throw 'Portable-only marker must not be shipped in the installer payload' }
           Write-Output 'Installer declarations OK: 8 associations, no UserChoice writes, shell-safe replacement.'
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DMyAppVersion=${{ steps.ver.outputs.version }} "packaging\BaleZip.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

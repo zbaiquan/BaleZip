@@ -22,13 +22,46 @@ public sealed class AppSettings
 
     public static AppSettings Current { get; private set; } = new();
 
-    /// <summary>便携包随附「启动说明.txt」，据此判断配置应落在程序目录还是用户目录。</summary>
+    /// <summary>便携包随附「启动说明.txt」且目录可写时，配置才落在程序目录；安装版一律写用户目录。</summary>
     public static string ConfigPath { get; } = ResolveConfigPath();
+
+    internal static bool IsUnder(string path, string root)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(root)) return false;
+        var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var baseRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return full.StartsWith(baseRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || full.Equals(baseRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool CanWriteDirectory(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var probe = Path.Combine(dir, ".balezip-write-test-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(probe, "ok");
+            File.Delete(probe);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    internal static bool IsPortableInstall(string baseDir, string? programFiles = null, string? programFilesX86 = null)
+    {
+        if (!File.Exists(Path.Combine(baseDir, "启动说明.txt"))) return false;
+        // 安装目录即使残留便携标记（旧版打包问题），也绝不把 Program Files 当作可写配置目录。
+        programFiles ??= Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        programFilesX86 ??= Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        if (IsUnder(baseDir, programFiles) || IsUnder(baseDir, programFilesX86))
+            return false;
+        return CanWriteDirectory(baseDir);
+    }
 
     private static string ResolveConfigPath()
     {
         var baseDir = AppContext.BaseDirectory;
-        if (File.Exists(Path.Combine(baseDir, "启动说明.txt")))
+        if (IsPortableInstall(baseDir))
             return Path.Combine(baseDir, "settings.json");
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return Path.Combine(string.IsNullOrEmpty(local) ? baseDir : local, "BaleZip", "settings.json");
@@ -103,7 +136,33 @@ public sealed class AppSettings
             }
             lines.Add("settings no-registry/no-network: true");
             lines.Add($"settings updates-default-off: {!new AppSettings().CheckUpdatesOnStartup}");
+            var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            var outsidePf = !IsUnder(ConfigPath, pf) && !IsUnder(ConfigPath, pf86);
+            lines.Add($"settings path-outside-program-files: {outsidePf}");
             lines.Add($"settings path: {ConfigPath}");
+            if (!outsidePf) throw new InvalidOperationException("Config path must not be inside Program Files");
+
+            var root = Path.Combine(Path.GetTempPath(), "BaleZip-selftest-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var fakePf = Path.Combine(root, "Program Files");
+                var installed = Path.Combine(fakePf, "BaleZip");
+                var portable = Path.Combine(root, "Portable");
+                Directory.CreateDirectory(installed);
+                Directory.CreateDirectory(portable);
+                File.WriteAllText(Path.Combine(installed, "启动说明.txt"), "x");
+                File.WriteAllText(Path.Combine(portable, "启动说明.txt"), "x");
+                var rejected = !IsPortableInstall(installed, fakePf, "");
+                var accepted = IsPortableInstall(portable, fakePf, "");
+                lines.Add($"settings portable-marker-guards: {rejected && accepted}");
+                if (!rejected || !accepted)
+                    throw new InvalidOperationException("Portable marker guard assertion failed");
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
         }
         catch (Exception ex)
         {
