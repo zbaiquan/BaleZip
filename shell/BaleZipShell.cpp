@@ -1,7 +1,7 @@
 // BaleZip shell extension (A stage: Windows 11 classic "Show more options" menu).
 //
 // Implements IExplorerCommand + EnumSubCommands so Explorer shows a BaleZip
-// entry with the same five subcommands as 同类压缩软件. Registration is done by
+// entry with five common quick commands. Registration is done by
 // Inno Setup (Software\Classes\*\shell\BaleZip -> ExplorerCommandHandler), or
 // later by an MSIX sparse package (windows.fileExplorerContextMenus).
 //

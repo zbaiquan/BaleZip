@@ -2,7 +2,7 @@
 <!--
   Stage B draft: MSIX sparse package that gives BaleZip "package identity" so the
   IExplorerCommand in shell\BaleZipShell.dll can appear in the Windows 11 TOP-LEVEL
-  context menu (the same position as 同类压缩软件). Not registered by default.
+  context menu (top level). Not registered by default.
 
   Requires a signed manifest:
     * Developer Mode ON (local-only, unsigned manifest accepted), or

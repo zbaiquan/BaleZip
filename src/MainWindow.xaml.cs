@@ -4,6 +4,8 @@ using System.Text;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.System;
+using Windows.UI.ViewManagement;
 using WinRT.Interop;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -26,6 +28,8 @@ public sealed partial class MainWindow : Window
     private bool _busy;
     private int _progressGeneration;
     private (string Verb, IReadOnlyList<string> Paths)? _pendingShell;
+    private UISettings? _uiSettings;
+    private DateTime _lastItemClick;
 
     private static readonly string[] ArchiveExtensions =
         { ".zip", ".7z", ".tar", ".gz", ".xz", ".bz2", ".wim", ".001" };
@@ -43,6 +47,7 @@ public sealed partial class MainWindow : Window
         StatusRight.Text = "就绪";
         KernelText.Text = "内核：7-Zip SDK 26.06 · 进程内";
         UpdatePasswordButton();
+        InitializeShellCommands();
         // 右键菜单在窗口刚 Activate 时就会下命令，XamlRoot 尚未就绪会弹不出 ContentDialog；
         // 统一排队到 Loaded 之后再执行。
         RootGrid.Loaded += (_, _) =>
@@ -151,11 +156,7 @@ public sealed partial class MainWindow : Window
             _allFiles.Clear();
             foreach (var e in entries) _allFiles.Add(new ArchiveFileItem(e));
 
-            if (!_recentArchives.Contains(path))
-            {
-                _recentArchives.Insert(0, path);
-                while (_recentArchives.Count > 12) _recentArchives.RemoveAt(_recentArchives.Count - 1);
-            }
+            RecordRecentArchive(path);
             foreach (var item in ArchiveList.Items.OfType<ListViewItem>())
                 item.IsSelected = false;
 
@@ -482,7 +483,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 右键菜单 / 命令行动词入口（对齐 同类压缩软件 的快速操作），不弹文件选择器。
+    /// 右键菜单 / 命令行动词入口（常用快速操作），不弹文件选择器。
     /// --compress-zip / --compress-7z：全部选中项打成一个「所在文件夹名.zip / .7z」
     /// --compress-each：每个选中项各自打成一个「名字.zip」
     /// --new-archive：打开新建压缩包对话框并预填选中项
@@ -518,7 +519,7 @@ public sealed partial class MainWindow : Window
     {
         if (inputs.Count == 0) return "新建压缩包";
         var first = inputs[0];
-        // 多选时用「所在文件夹名」当包名（对齐 同类压缩软件 的 Desktop.zip），单选时用文件名。
+        // 多选时用「所在文件夹名」当包名（如 Desktop.zip），单选时用文件名。
         if (inputs.Count > 1)
         {
             var dir = Path.GetDirectoryName(Path.GetFullPath(first.TrimEnd(Path.DirectorySeparatorChar)));
@@ -903,7 +904,9 @@ public sealed partial class MainWindow : Window
         InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
     }
 
-    private async void OnOpenClick(object sender, RoutedEventArgs e)
+    private async void OnOpenClick(object sender, RoutedEventArgs e) => await OpenArchivePickerAsync();
+
+    private async Task OpenArchivePickerAsync()
     {
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.Downloads };
         foreach (var ext in ArchiveExtensions) picker.FileTypeFilter.Add(ext);
@@ -912,7 +915,9 @@ public sealed partial class MainWindow : Window
         if (file is not null) await OpenArchiveAsync(file.Path);
     }
 
-    private async void OnNewClick(object sender, RoutedEventArgs e)
+    private async void OnNewClick(object sender, RoutedEventArgs e) => await NewArchivePickerAsync();
+
+    private async Task NewArchivePickerAsync()
     {
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.Downloads, CommitButtonText = "打包所选" };
         picker.FileTypeFilter.Add("*");
@@ -963,7 +968,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 同类压缩软件「智能解压至此」/ PeaZip「Smart new folder」的规则：
+    /// 智能解压规则：
     /// 包内只有一个顶层文件夹时不再额外套一层，避免出现 包名/包名 的嵌套；
     /// 其它情况建同名文件夹，已存在则依次用 (2)(3) 递增，绝不覆盖旧目录。
     /// </summary>
@@ -1120,11 +1125,439 @@ public sealed partial class MainWindow : Window
         if (e.ClickedItem is string name) { _filter = name; ApplyFilter(); }
     }
 
+    // ---- 菜单栏、快捷键与偏好设置 ------------------------------------
+
+    private void InitializeShellCommands()
+    {
+        AppSettings.Load();
+        ApplyAll();
+        LoadRecentHistory();
+        SetupAccelerators();
+        HookSystemTheme();
+        RootGrid.KeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Escape || !AppSettings.Current.EscToExit) return;
+            e.Handled = true;
+            Close();
+        };
+    }
+
+    private void SetupAccelerators()
+    {
+        void Add(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
+        {
+            var a = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+            a.Invoked += (_, e) => { e.Handled = true; action(); };
+            RootGrid.KeyboardAccelerators.Add(a);
+        }
+        Add(VirtualKey.O, VirtualKeyModifiers.Control, () => { _ = OpenArchivePickerAsync(); });
+        Add(VirtualKey.N, VirtualKeyModifiers.Control, () => { _ = NewArchivePickerAsync(); });
+        Add(VirtualKey.W, VirtualKeyModifiers.Control, CloseArchive);
+        Add(VirtualKey.T, VirtualKeyModifiers.Control, () => OnTestClick(this, new RoutedEventArgs()));
+        Add(VirtualKey.E, VirtualKeyModifiers.Control, () => OnExtractClick(this, new RoutedEventArgs()));
+        Add(VirtualKey.F, VirtualKeyModifiers.Control, FocusSearch);
+        Add(VirtualKey.F4, VirtualKeyModifiers.None, OpenArchiveLocation);
+        Add(VirtualKey.F5, VirtualKeyModifiers.None, () => { _ = ShowSettingsAsync(); });
+        Add(VirtualKey.F1, VirtualKeyModifiers.None, () => { _ = ShowAboutAsync(); });
+    }
+
+    private void FocusSearch() => SearchBox.Focus(FocusState.Programmatic);
+
+    /// <summary>只读查询系统主题，不修改任何系统设置。</summary>
+    private static bool IsSystemDark()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
+        }
+        catch { return false; }
+    }
+
+    private void HookSystemTheme()
+    {
+        try
+        {
+            _uiSettings = new UISettings();
+            _uiSettings.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(ApplyTheme);
+        }
+        catch
+        {
+            // 系统主题通知不可用时，退化为启动时读取一次。
+        }
+    }
+
+    private void ApplyTheme()
+    {
+        var theme = AppSettings.Current.Theme switch
+        {
+            1 => ElementTheme.Light,
+            2 => ElementTheme.Dark,
+            _ => IsSystemDark() ? ElementTheme.Dark : ElementTheme.Light
+        };
+        RootGrid.RequestedTheme = theme;
+        ThemeButton.Content = theme == ElementTheme.Dark ? "切到浅色" : "切到深色";
+    }
+
+    private void ApplyListOptions()
+    {
+        FileList.IsItemClickEnabled = AppSettings.Current.SingleClickOpen;
+        if (FileList.ItemsPanelRoot is Panel panel)
+            foreach (var item in panel.Children.OfType<ListViewItem>()) ApplyContainerStyle(item);
+    }
+
+    private static void ApplyContainerStyle(ListViewItem item)
+    {
+        var s = AppSettings.Current;
+        item.BorderThickness = s.ShowGridLines ? new Thickness(0, 0, 0, 0.5) : new Thickness(0);
+        item.BorderBrush = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"];
+        item.HorizontalContentAlignment = s.FullRowSelect ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+    }
+
+    private void OnFileContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs e)
+    {
+        if (e.ItemContainer is ListViewItem item) ApplyContainerStyle(item);
+    }
+
+    private void ApplyRecentVisibility()
+    {
+        ArchiveList.Visibility = AppSettings.Current.RecentHistory ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ApplyAll()
+    {
+        ApplyTheme();
+        ApplyListOptions();
+        ApplyRecentVisibility();
+    }
+
+    private void LoadRecentHistory()
+    {
+        _recentArchives.Clear();
+        if (AppSettings.Current.RecentHistory)
+            foreach (var p in AppSettings.Current.RecentFiles.Where(File.Exists)) _recentArchives.Add(p);
+        ApplyRecentVisibility();
+    }
+
+    private void RecordRecentArchive(string path)
+    {
+        if (!AppSettings.Current.RecentHistory) { _recentArchives.Clear(); return; }
+        if (!_recentArchives.Contains(path))
+        {
+            _recentArchives.Insert(0, path);
+            while (_recentArchives.Count > 12) _recentArchives.RemoveAt(_recentArchives.Count - 1);
+        }
+        AppSettings.Current.RecentFiles = _recentArchives.Take(12).ToList();
+        AppSettings.Save();
+    }
+
+    private void CloseArchive()
+    {
+        if (_busy) return;
+        _currentArchive = null;
+        _currentPassword = null;
+        _currentArchiveEncrypted = false;
+        _allFiles.Clear();
+        ApplyFilter();
+        ArchiveTitle.Text = "欢迎使用 BaleZip";
+        ArchiveMeta.Text = "打开压缩包或把文件拖进来";
+        ArchivePath.Text = "支持 ZIP / 7z / TAR / GZ / XZ · AES-256 密码 · 分卷";
+        foreach (var item in ArchiveList.Items.OfType<ListViewItem>()) item.IsSelected = false;
+        CleanPreviewDir();
+        SetBusy(false, "已关闭");
+    }
+
+    private void OpenArchiveLocation()
+    {
+        if (_currentArchive is null || !File.Exists(_currentArchive))
+        {
+            _ = ShowInfoAsync("打开压缩包所在文件夹", "当前没有打开压缩包。");
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_currentArchive}\"")
+                { UseShellExecute = true });
+        }
+        catch (Exception ex) { _ = ShowErrorAsync("打开失败", ex.Message); }
+    }
+
+    private void OpenInstallDirectory()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppContext.BaseDirectory}\"")
+                { UseShellExecute = true });
+        }
+        catch (Exception ex) { _ = ShowErrorAsync("打开失败", ex.Message); }
+    }
+
+    private void CopyFullPath()
+    {
+        var selected = FileList.SelectedItems.OfType<ArchiveFileItem>().FirstOrDefault();
+        var path = selected?.FullPath ?? _currentArchive;
+        if (string.IsNullOrEmpty(path))
+        {
+            _ = ShowInfoAsync("复制完整路径", "请先打开压缩包或选中条目。");
+            return;
+        }
+        var package = new DataPackage();
+        package.SetText(path);
+        Clipboard.SetContent(package);
+        StatusRight.Text = "已复制完整路径";
+    }
+
+    private async Task PasteFilesAsync()
+    {
+        try
+        {
+            var view = Clipboard.GetContent();
+            if (!view.Contains(StandardDataFormats.StorageItems))
+            {
+                await ShowInfoAsync("从剪贴板粘贴文件", "剪贴板里没有文件。");
+                return;
+            }
+            var items = await view.GetStorageItemsAsync();
+            var paths = items.OfType<IStorageItem>().Select(i => i.Path)
+                             .Where(p => !string.IsNullOrEmpty(p)).ToList();
+            if (paths.Count == 0)
+            {
+                await ShowInfoAsync("从剪贴板粘贴文件", "剪贴板里没有可用路径。");
+                return;
+            }
+            if (paths.Count == 1 && IsArchivePath(paths[0])) await OpenArchiveAsync(paths[0]);
+            else await CreateArchiveAsync(paths, Path.GetFileNameWithoutExtension(paths[0]));
+        }
+        catch (Exception ex) { await ShowErrorAsync("粘贴失败", ex.Message); }
+    }
+
+    private async Task ShowChecksumAsync()
+    {
+        if (_currentArchive is null)
+        {
+            await ShowInfoAsync("校验和信息", "请先打开压缩包。");
+            return;
+        }
+        await ShowArchiveInfoAsync(_currentArchive);
+    }
+
+    private void ToggleGridLines()
+    {
+        var s = AppSettings.Current;
+        s.ShowGridLines = !s.ShowGridLines;
+        AppSettings.Save();
+        ApplyListOptions();
+        StatusRight.Text = s.ShowGridLines ? "已显示网格线" : "已隐藏网格线";
+    }
+
+    private void ToggleRecentHistory()
+    {
+        var s = AppSettings.Current;
+        s.RecentHistory = !s.RecentHistory;
+        if (!s.RecentHistory) s.RecentFiles.Clear();
+        AppSettings.Save();
+        LoadRecentHistory();
+        StatusRight.Text = s.RecentHistory ? "已启用最近打开" : "已停用最近打开";
+    }
+
+    private void OnFileItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (!AppSettings.Current.SingleClickOpen || _busy) return;
+        // 双击会连带触发两次 ItemClick，做一点防抖避免重复预览。
+        if ((DateTime.Now - _lastItemClick).TotalMilliseconds < 350) return;
+        _lastItemClick = DateTime.Now;
+        if (e.ClickedItem is ArchiveFileItem item) _ = PreviewEntryAsync(item);
+    }
+
     private void OnThemeClick(object sender, RoutedEventArgs e)
     {
-        RootGrid.RequestedTheme = RootGrid.RequestedTheme == ElementTheme.Dark
-            ? ElementTheme.Light
-            : ElementTheme.Dark;
+        var dark = RootGrid.RequestedTheme == ElementTheme.Dark;
+        AppSettings.Current.Theme = dark ? 1 : 2;
+        AppSettings.Save();
+        ApplyTheme();
+    }
+
+    // ---- 菜单事件（统一入口，命令复用既有实现） ------------------------
+
+    private void OnMenuOpen(object sender, RoutedEventArgs e) => _ = OpenArchivePickerAsync();
+    private void OnMenuNew(object sender, RoutedEventArgs e) => _ = NewArchivePickerAsync();
+    private void OnMenuCloseArchive(object sender, RoutedEventArgs e) => CloseArchive();
+    private void OnMenuOpenLocation(object sender, RoutedEventArgs e) => OpenArchiveLocation();
+    private void OnMenuTest(object sender, RoutedEventArgs e) => OnTestClick(this, new RoutedEventArgs());
+    private void OnMenuExtract(object sender, RoutedEventArgs e) => OnExtractClick(this, new RoutedEventArgs());
+    private void OnMenuExit(object sender, RoutedEventArgs e) => Close();
+    private void OnMenuCopyPath(object sender, RoutedEventArgs e) => CopyFullPath();
+    private void OnMenuPasteFiles(object sender, RoutedEventArgs e) => _ = PasteFilesAsync();
+    private void OnMenuFind(object sender, RoutedEventArgs e) => FocusSearch();
+    private void OnMenuGridLines(object sender, RoutedEventArgs e) => ToggleGridLines();
+    private void OnMenuRecent(object sender, RoutedEventArgs e) => ToggleRecentHistory();
+    private void OnMenuSettings(object sender, RoutedEventArgs e) => _ = ShowSettingsAsync();
+    private void OnMenuChecksum(object sender, RoutedEventArgs e) => _ = ShowChecksumAsync();
+    private void OnMenuAbout(object sender, RoutedEventArgs e) => _ = ShowAboutAsync();
+    private void OnMenuOpenInstallDir(object sender, RoutedEventArgs e) => OpenInstallDirectory();
+
+    // ---- 设置窗口 ------------------------------------------------------
+
+    private static StackPanel MakeSettingRow(string header, string description, bool value, Action<bool> onChanged)
+    {
+        var panel = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 0, 14) };
+        var toggle = new ToggleSwitch { Header = header, IsOn = value };
+        toggle.Toggled += (_, _) => onChanged(toggle.IsOn);
+        panel.Children.Add(toggle);
+        panel.Children.Add(new TextBlock
+        {
+            Text = description,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+        return panel;
+    }
+
+    private async Task ShowSettingsAsync()
+    {
+        var s = AppSettings.Current;
+        var before = (s.Theme, s.ShowGridLines, s.FullRowSelect,
+                      s.SingleClickOpen, s.EscToExit, s.RecentHistory);
+
+        var general = new StackPanel { Spacing = 6 };
+        var themeBox = new ComboBox { Header = "主题", Width = 220, SelectedIndex = s.Theme };
+        foreach (var t in new[] { "跟随系统", "浅色", "深色" }) themeBox.Items.Add(t);
+        themeBox.SelectionChanged += (_, _) =>
+        {
+            s.Theme = themeBox.SelectedIndex;
+            AppSettings.Save();
+            ApplyTheme();
+        };
+        general.Children.Add(themeBox);
+        general.Children.Add(MakeSettingRow("Esc 键退出", "无对话框弹出时按 Esc 关闭主窗口。",
+            s.EscToExit, v => { s.EscToExit = v; AppSettings.Save(); }));
+        general.Children.Add(MakeSettingRow("记录最近打开", "在侧栏保留最近 12 个压缩包，配置随程序重启保留。",
+            s.RecentHistory, v =>
+            {
+                s.RecentHistory = v;
+                if (!v) s.RecentFiles.Clear();
+                AppSettings.Save();
+                LoadRecentHistory();
+            }));
+
+        var view = new StackPanel { Spacing = 6 };
+        view.Children.Add(MakeSettingRow("显示网格线", "在文件列表每行之间绘制分隔线。",
+            s.ShowGridLines, v => { s.ShowGridLines = v; AppSettings.Save(); ApplyListOptions(); }));
+        view.Children.Add(MakeSettingRow("整行选择", "行内容撑满宽度，整行均可点选；关闭后仅文本区域可点。",
+            s.FullRowSelect, v => { s.FullRowSelect = v; AppSettings.Save(); ApplyListOptions(); }));
+        view.Children.Add(MakeSettingRow("单击打开项目", "单击条目即预览内容；关闭时沿用双击预览。",
+            s.SingleClickOpen, v => { s.SingleClickOpen = v; AppSettings.Save(); ApplyListOptions(); }));
+
+        var advanced = new StackPanel { Spacing = 8 };
+        advanced.Children.Add(new TextBlock { Text = "配置文件", FontSize = 14 });
+        advanced.Children.Add(new TextBlock
+        {
+            Text = AppSettings.ConfigPath,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+        advanced.Children.Add(new TextBlock
+        {
+            Text = "配置只写在上述路径：安装版写用户本地目录，便携版写程序目录；不写注册表、不联网。",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+        var openConfig = new Button { Content = "打开配置目录", HorizontalAlignment = HorizontalAlignment.Left };
+        openConfig.Click += (_, _) =>
+        {
+            var dir = Path.GetDirectoryName(AppSettings.ConfigPath);
+            if (dir is null || !Directory.Exists(dir)) return;
+            try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true }); }
+            catch { }
+        };
+        advanced.Children.Add(openConfig);
+
+        var panels = new[] { general, view, advanced };
+        var nav = new ListView { Width = 160, SelectionMode = ListViewSelectionMode.Single };
+        foreach (var name in new[] { "常规", "查看", "高级" }) nav.Items.Add(name);
+        var right = new ScrollViewer
+        {
+            Padding = new Thickness(20, 4, 8, 4),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled
+        };
+        nav.SelectionChanged += (_, _) =>
+            right.Content = panels[Math.Clamp(nav.SelectedIndex, 0, panels.Length - 1)];
+        nav.SelectedIndex = 0;
+
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(nav, 0);
+        Grid.SetColumn(right, 1);
+        body.Children.Add(nav);
+        body.Children.Add(right);
+
+        var dialog = new ContentDialog
+        {
+            Title = "设置",
+            PrimaryButtonText = "完成",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            Content = body,
+            XamlRoot = RootGrid.XamlRoot
+        };
+        var width = Math.Min(720.0, Math.Max(520.0, RootGrid.ActualWidth - 160));
+        dialog.Resources["ContentDialogMinWidth"] = width;
+        dialog.Resources["ContentDialogMaxWidth"] = width;
+
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary)
+        {
+            s.Theme = before.Theme;
+            s.ShowGridLines = before.ShowGridLines;
+            s.FullRowSelect = before.FullRowSelect;
+            s.SingleClickOpen = before.SingleClickOpen;
+            s.EscToExit = before.EscToExit;
+            s.RecentHistory = before.RecentHistory;
+            ApplyAll();
+            LoadRecentHistory();
+        }
+        AppSettings.Save();
+    }
+
+    private async Task ShowAboutAsync()
+    {
+        var version = typeof(App).Assembly.GetName().Version?.ToString() ?? "1.0";
+        var panel = new StackPanel { Spacing = 8, MinWidth = 320 };
+        panel.Children.Add(new TextBlock { Text = "BaleZip", FontSize = 20 });
+        panel.Children.Add(new TextBlock { Text = "干净、无广告、无联网的 Windows 压缩工具", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = $"版本：{version}" });
+        panel.Children.Add(new TextBlock { Text = "压缩内核：7-Zip SDK 26.06 · 进程内调用" });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "第三方组件与许可证：随包 THIRD-PARTY-NOTICES.md",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+        var license = new Button { Content = "打开许可证文件" };
+        license.Click += (_, _) =>
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "THIRD-PARTY-NOTICES.md");
+            if (!File.Exists(path)) return;
+            try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+            catch { }
+        };
+        panel.Children.Add(license);
+
+        await new ContentDialog
+        {
+            Title = "关于 BaleZip",
+            Content = panel,
+            CloseButtonText = "好",
+            XamlRoot = RootGrid.XamlRoot
+        }.ShowAsync();
     }
 
     // 仅 --demo 参数触发：生成示例加密包并在界面中打开，用于无人值守验收

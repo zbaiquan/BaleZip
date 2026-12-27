@@ -79,6 +79,7 @@ public partial class App : Application
         try
         {
             var report = await SevenZipRunner.SelfTestAsync();
+            report += Environment.NewLine + AppSettings.SelfTest();
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "BaleZip_selftest.txt"), report);
         }
         catch (Exception ex)

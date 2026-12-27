@@ -9,6 +9,7 @@
           AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="54" />
             <RowDefinition Height="*" />
             <RowDefinition Height="34" />
@@ -26,8 +27,43 @@
             </StackPanel>
         </Grid>
 
+        <!-- 菜单栏 -->
+        <MenuBar Grid.Row="1" Padding="12,0,12,0">
+            <MenuBarItem Title="文件">
+                <MenuFlyoutItem Text="打开压缩包" Click="OnMenuOpen" KeyboardAcceleratorTextOverride="Ctrl+O" />
+                <MenuFlyoutItem Text="新建压缩包" Click="OnMenuNew" KeyboardAcceleratorTextOverride="Ctrl+N" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="关闭压缩包" Click="OnMenuCloseArchive" KeyboardAcceleratorTextOverride="Ctrl+W" />
+                <MenuFlyoutItem Text="打开压缩包所在文件夹" Click="OnMenuOpenLocation" KeyboardAcceleratorTextOverride="F4" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="完整性测试" Click="OnMenuTest" KeyboardAcceleratorTextOverride="Ctrl+T" />
+                <MenuFlyoutItem Text="解压" Click="OnMenuExtract" KeyboardAcceleratorTextOverride="Ctrl+E" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="退出" Click="OnMenuExit" />
+            </MenuBarItem>
+            <MenuBarItem Title="编辑">
+                <MenuFlyoutItem Text="复制完整路径" Click="OnMenuCopyPath" />
+                <MenuFlyoutItem Text="从剪贴板粘贴文件" Click="OnMenuPasteFiles" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="筛选包内文件" Click="OnMenuFind" KeyboardAcceleratorTextOverride="Ctrl+F" />
+            </MenuBarItem>
+            <MenuBarItem Title="查看">
+                <MenuFlyoutItem Text="明暗切换" Click="OnThemeClick" />
+                <MenuFlyoutItem Text="显示网格线" Click="OnMenuGridLines" />
+                <MenuFlyoutItem Text="最近打开列表" Click="OnMenuRecent" />
+            </MenuBarItem>
+            <MenuBarItem Title="工具">
+                <MenuFlyoutItem Text="设置" Click="OnMenuSettings" KeyboardAcceleratorTextOverride="F5" />
+                <MenuFlyoutItem Text="校验和信息" Click="OnMenuChecksum" />
+            </MenuBarItem>
+            <MenuBarItem Title="帮助">
+                <MenuFlyoutItem Text="关于 BaleZip" Click="OnMenuAbout" KeyboardAcceleratorTextOverride="F1" />
+                <MenuFlyoutItem Text="打开安装目录" Click="OnMenuOpenInstallDir" />
+            </MenuBarItem>
+        </MenuBar>
+
         <!-- 工具栏 -->
-        <Grid Grid.Row="1" Padding="16,0,16,0"
+        <Grid Grid.Row="2" Padding="16,0,16,0"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
               BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -56,7 +92,7 @@
         </Grid>
 
         <!-- 主体 -->
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="202" />
                 <ColumnDefinition Width="*" />
@@ -118,7 +154,8 @@
                 </StackPanel>
 
                 <ListView x:Name="FileList" Grid.Row="1" SelectionMode="Multiple"
-                          DoubleTapped="OnFileDoubleTapped"
+                          DoubleTapped="OnFileDoubleTapped" ItemClick="OnFileItemClick"
+                          ContainerContentChanging="OnFileContainerChanging"
                           ToolTipService.ToolTip="双击条目预览内容，或点工具栏「预览」">
                     <ListView.Header>
                         <Border Padding="12,8,12,8"
@@ -191,7 +228,7 @@
         </Grid>
 
         <!-- 状态栏 -->
-        <Grid Grid.Row="3" Padding="16,0,16,0"
+        <Grid Grid.Row="4" Padding="16,0,16,0"
               Background="{ThemeResource LayerFillColorDefaultBrush}">
             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                 <TextBlock x:Name="StatusText" Text="就绪" FontSize="11"
