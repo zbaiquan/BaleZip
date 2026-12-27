@@ -664,14 +664,22 @@ public sealed partial class MainWindow : Window
 
     private ContentDialog BuildCreateDialog(IReadOnlyList<string> inputs, string? suggestedName)
     {
-        var panel = new StackPanel { Spacing = 10 };
         _createInputs = new ObservableCollection<CreateInputItem>(inputs.Select(p => new CreateInputItem
         {
             Name = Path.GetFileName(p.TrimEnd(Path.DirectorySeparatorChar)),
             FullPath = p
         }));
 
-        panel.Children.Add(new TextBlock
+        // 左右两列：左侧待打包文件，右侧压缩参数；避免对话框又窄又高、密码项要滚动才可见
+        var body = new Grid { ColumnSpacing = 24 };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var left = new StackPanel { Spacing = 8 };
+        var right = new StackPanel { Spacing = 8 };
+        Grid.SetColumn(left, 0);
+        Grid.SetColumn(right, 1);
+
+        left.Children.Add(new TextBlock
         {
             Text = "添加文件到压缩文件（右键菜单带入的选中项已自动填好，可增删）",
             FontSize = 12,
@@ -681,14 +689,14 @@ public sealed partial class MainWindow : Window
 
         var list = new ListView
         {
-            Height = 148,
+            Height = 216,
             ItemsSource = _createInputs,
             DisplayMemberPath = "Name",
             SelectionMode = ListViewSelectionMode.Extended,
             BorderThickness = new Thickness(1),
             BorderBrush = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"]
         };
-        panel.Children.Add(list);
+        left.Children.Add(list);
 
         var pathText = new TextBlock
         {
@@ -696,7 +704,7 @@ public sealed partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
         };
-        panel.Children.Add(pathText);
+        left.Children.Add(pathText);
 
         var buttonRow = new StackPanel
         {
@@ -735,59 +743,93 @@ public sealed partial class MainWindow : Window
         };
         buttonRow.Children.Add(addBtn);
         buttonRow.Children.Add(removeBtn);
-        panel.Children.Add(buttonRow);
+        left.Children.Add(buttonRow);
 
         CreateNameBox = new TextBox
         {
             Header = "保存位置",
             Text = Environment.GetFolderPath(Environment.SpecialFolder.Desktop)
         };
-        panel.Children.Add(CreateNameBox);
+        right.Children.Add(CreateNameBox);
 
         CreateFileBox = new TextBox
         {
             Header = "压缩包名称（自动补扩展名）",
             Text = CleanArchiveName(suggestedName ?? string.Empty)
         };
-        panel.Children.Add(CreateFileBox);
+        right.Children.Add(CreateFileBox);
 
-        var formatRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        CreateFormatBox = new ComboBox { Header = "格式", Width = 140, SelectedIndex = 1 };
+        var formatRow = new Grid { ColumnSpacing = 10 };
+        formatRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        formatRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        CreateFormatBox = new ComboBox { Header = "格式", SelectedIndex = 1 };
         CreateFormatBox.Items.Add("7z（高压缩比）");
         CreateFormatBox.Items.Add("ZIP（通用，默认）");
-        CreateLevelBox = new ComboBox { Header = "压缩级别", Width = 140, SelectedIndex = 1 };
+        CreateLevelBox = new ComboBox { Header = "压缩级别", SelectedIndex = 1 };
         CreateLevelBox.Items.Add("快速");
         CreateLevelBox.Items.Add("均衡");
         CreateLevelBox.Items.Add("较高");
         CreateLevelBox.Items.Add("极限");
+        Grid.SetColumn(CreateLevelBox, 1);
         formatRow.Children.Add(CreateFormatBox);
         formatRow.Children.Add(CreateLevelBox);
-        panel.Children.Add(formatRow);
+        right.Children.Add(formatRow);
 
-        CreateVolumeBox = new ComboBox { Header = "分卷大小（不分卷请保持第一项）", Width = 260, SelectedIndex = 0 };
+        CreateVolumeBox = new ComboBox { Header = "分卷大小（不分卷请保持第一项）", SelectedIndex = 0 };
         foreach (var v in new[] { "不分卷", "10m", "50m", "100m", "500m", "1g", "650m", "4g" }) CreateVolumeBox.Items.Add(v);
-        panel.Children.Add(CreateVolumeBox);
+        right.Children.Add(CreateVolumeBox);
 
-        CreatePasswordBox = new PasswordBox { Header = "密码（留空则不加密，AES-256，请务必记牢）" };
-        panel.Children.Add(CreatePasswordBox);
-
+        var passwordRow = new Grid { ColumnSpacing = 10 };
+        passwordRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        passwordRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        CreatePasswordBox = new PasswordBox { Header = "密码（AES-256）" };
         CreateConfirmBox = new PasswordBox { Header = "确认密码" };
-        panel.Children.Add(CreateConfirmBox);
+        Grid.SetColumn(CreateConfirmBox, 1);
+        passwordRow.Children.Add(CreatePasswordBox);
+        passwordRow.Children.Add(CreateConfirmBox);
+        right.Children.Add(passwordRow);
 
         var showBox = new CheckBox { Content = "显示密码" };
         showBox.Checked += (_, _) => { CreatePasswordBox.PasswordRevealMode = PasswordRevealMode.Visible; CreateConfirmBox.PasswordRevealMode = PasswordRevealMode.Visible; };
         showBox.Unchecked += (_, _) => { CreatePasswordBox.PasswordRevealMode = PasswordRevealMode.Peek; CreateConfirmBox.PasswordRevealMode = PasswordRevealMode.Peek; };
-        panel.Children.Add(showBox);
+        right.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 12,
+            Children = { showBox, new TextBlock
+            {
+                Text = "留空则不加密，请务必记牢密码",
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            } }
+        });
 
-        return new ContentDialog
+        body.Children.Add(left);
+        body.Children.Add(right);
+
+        var dialog = new ContentDialog
         {
             Title = "新建压缩包",
             PrimaryButtonText = "开始压缩",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
-            Content = new ScrollViewer { Content = panel, MaxHeight = 520 },
+            Content = new ScrollViewer
+            {
+                Content = body,
+                MaxHeight = 440,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            },
             XamlRoot = RootGrid.XamlRoot
         };
+        // WinUI 模板默认把对话框限制在 320~548 宽，覆盖主题资源才能撑到两列布局的宽度；
+        // 按窗口宽度收敛，避免小窗口下溢出。
+        var width = Math.Min(880.0, Math.Max(560.0, RootGrid.ActualWidth - 80));
+        dialog.Resources["ContentDialogMinWidth"] = width;
+        dialog.Resources["ContentDialogMaxWidth"] = width;
+        return dialog;
     }
 
     private TextBox CreateNameBox = null!, CreateFileBox = null!;
