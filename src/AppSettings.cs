@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace BaleZip;
 
 /// <summary>
-/// 本地偏好设置。只写自身配置目录（便携版写程序目录），不写注册表、不联网、不常驻。
+/// 本地偏好设置。只写自身配置目录（便携版写程序目录），配置读写不写注册表、不联网、不常驻。
 /// Theme：0 跟随系统 / 1 浅色 / 2 深色。
 /// </summary>
 public sealed class AppSettings
@@ -14,6 +14,8 @@ public sealed class AppSettings
     public bool SingleClickOpen { get; set; } = false;
     public bool EscToExit { get; set; } = false;
     public bool RecentHistory { get; set; } = true;
+    // 默认关闭：程序不会在启动时联网，只有用户开启后才做一次只读版本检查。
+    public bool CheckUpdatesOnStartup { get; set; } = false;
     public List<string> RecentFiles { get; set; } = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -82,6 +84,7 @@ public sealed class AppSettings
                 SingleClickOpen = true,
                 EscToExit = true,
                 RecentHistory = false,
+                CheckUpdatesOnStartup = true,
                 RecentFiles = new List<string> { @"C:\tmp\sample.zip" }
             };
             File.WriteAllText(path, JsonSerializer.Serialize(sample, JsonOptions));
@@ -95,9 +98,11 @@ public sealed class AppSettings
                 lines.Add($"  single-click-open: {back.SingleClickOpen}");
                 lines.Add($"  esc-to-exit: {back.EscToExit}");
                 lines.Add($"  recent-history: {!back.RecentHistory}");
+                lines.Add($"  check-updates-on-startup: {back.CheckUpdatesOnStartup}");
                 lines.Add($"  recent-files: {back.RecentFiles.Count == 1}");
             }
             lines.Add("settings no-registry/no-network: true");
+            lines.Add($"settings updates-default-off: {!new AppSettings().CheckUpdatesOnStartup}");
             lines.Add($"settings path: {ConfigPath}");
         }
         catch (Exception ex)

@@ -51,10 +51,22 @@ public sealed partial class MainWindow : Window
         // 统一排队到 Loaded 之后再执行。
         RootGrid.Loaded += (_, _) =>
         {
-            if (_pendingShell is null) return;
-            var pending = _pendingShell.Value;
-            _pendingShell = null;
-            _ = RunShellCommandAsync(pending.Verb, pending.Paths);
+            if (_pendingShell is not null)
+            {
+                var pending = _pendingShell.Value;
+                _pendingShell = null;
+                _ = RunShellCommandAsync(pending.Verb, pending.Paths);
+            }
+            // 仅当用户显式开启时才联网，且只做一次只读版本检查；
+            // 发现新版本只提醒，绝不自动下载或安装。
+            if (AppSettings.Current.CheckUpdatesOnStartup)
+            {
+                var timer = DispatcherQueue.CreateTimer();
+                timer.Interval = TimeSpan.FromSeconds(3);
+                timer.IsRepeating = false;
+                timer.Tick += (_, _) => { _ = CheckForUpdatesAsync(userInitiated: false); };
+                timer.Start();
+            }
         };
         Closed += (_, _) => CleanPreviewDir();
     }
@@ -1395,6 +1407,164 @@ public sealed partial class MainWindow : Window
     private void OnMenuChecksum(object sender, RoutedEventArgs e) => _ = ShowChecksumAsync();
     private void OnMenuAbout(object sender, RoutedEventArgs e) => _ = ShowAboutAsync();
     private void OnMenuOpenInstallDir(object sender, RoutedEventArgs e) => OpenInstallDirectory();
+    private void OnMenuCheckUpdate(object sender, RoutedEventArgs e) => _ = CheckForUpdatesAsync(userInitiated: true);
+
+    // ---- 按需更新（不后台常驻、不自动下载） ----------------------------
+
+    private async Task CheckForUpdatesAsync(bool userInitiated)
+    {
+        UpdateInfo? info = null;
+        string? error = null;
+        try { info = await UpdateChecker.CheckAsync(); }
+        catch (Exception ex) { error = ex.Message; }
+
+        if (error is not null)
+        {
+            if (userInitiated)
+                await ShowErrorAsync("检查更新失败",
+                    $"无法访问项目发布页：{error}\n可稍后重试，或到 GitHub Release 页面手动下载。");
+            return;
+        }
+        if (info is null)
+        {
+            if (userInitiated)
+                await ShowInfoAsync("检查更新", $"暂时没有可用的发布信息。\n当前版本：{UpdateChecker.CurrentVersion}");
+            return;
+        }
+        if (!info.IsNewer)
+        {
+            if (userInitiated)
+                await ShowInfoAsync("检查更新", $"当前已是最新版本 {UpdateChecker.CurrentVersion}。");
+            return;
+        }
+
+        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var panel = new StackPanel { Spacing = 8, MinWidth = 400 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"BaleZip {info.Version} 已发布（当前 {UpdateChecker.CurrentVersion}）",
+            FontSize = 15,
+            TextWrapping = TextWrapping.Wrap
+        });
+        var meta = new List<string>();
+        if (info.PublishedAt.Length >= 10) meta.Add("发布于 " + info.PublishedAt[..10]);
+        if (info.Size > 0) meta.Add($"{info.Size / 1024d / 1024d:0.0} MB");
+        if (meta.Count > 0)
+            panel.Children.Add(new TextBlock { Text = string.Join("  ·  ", meta), FontSize = 12, Foreground = secondary });
+        panel.Children.Add(new TextBlock { Text = "安装包：" + info.SetupName, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        if (!string.IsNullOrWhiteSpace(info.Notes))
+            panel.Children.Add(new TextBlock
+            {
+                Text = info.Notes,
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                MaxHeight = 120,
+                Foreground = secondary
+            });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "仅从本项目发布页下载安装程序；下载完成后会再次确认，不会自动安装、不会重启桌面。",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = secondary
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "发现新版本",
+            Content = panel,
+            PrimaryButtonText = "下载并安装",
+            CloseButtonText = "稍后",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            await DownloadAndInstallAsync(info);
+    }
+
+    private async Task DownloadAndInstallAsync(UpdateInfo info)
+    {
+        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var bar = new ProgressBar { Minimum = 0, Maximum = 100, Width = 380, Value = 0 };
+        var label = new TextBlock { Text = "准备下载…", FontSize = 12, Foreground = secondary };
+        var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
+        panel.Children.Add(new TextBlock { Text = $"正在下载 BaleZip {info.Version} 安装包", FontSize = 14 });
+        panel.Children.Add(bar);
+        panel.Children.Add(label);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "来源：本项目 GitHub Release（HTTPS）。下载完成后会先询问，不会自动安装。",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = secondary
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "下载更新",
+            Content = panel,
+            CloseButtonText = "取消",
+            XamlRoot = RootGrid.XamlRoot
+        };
+        var cts = new CancellationTokenSource();
+        string? file = null, error = null;
+        var progress = new Progress<double>(p =>
+        {
+            bar.Value = p * 100;
+            label.Text = info.Size > 0
+                ? $"{p * 100:0}%  ·  {p * info.Size / 1024d / 1024d:0.0} / {info.Size / 1024d / 1024d:0.0} MB"
+                : $"{p * 100:0}%";
+        });
+        dialog.CloseButtonClick += (_, _) => cts.Cancel();
+        // ContentDialog 显示后由 Loaded 触发下载，避免「还没显示就 Hide」。
+        panel.Loaded += async (_, _) =>
+        {
+            try { file = await UpdateChecker.DownloadAsync(info, progress, cts.Token); }
+            catch (Exception ex) { error = ex.Message; }
+            dialog.Hide();
+        };
+        await dialog.ShowAsync();
+
+        if (file is null)
+        {
+            if (error is not null && !cts.IsCancellationRequested)
+                await ShowErrorAsync("下载失败", error);
+            return;
+        }
+
+        var confirm = new ContentDialog
+        {
+            Title = "安装包已就绪",
+            Content = new StackPanel
+            {
+                Spacing = 8,
+                MinWidth = 380,
+                Children =
+                {
+                    new TextBlock { Text = $"BaleZip {info.Version} 安装包已下载并校验完成：", TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = file, FontSize = 11, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, Foreground = secondary },
+                    new TextBlock { Text = "点击「立即安装」将关闭 BaleZip 并打开安装向导；安装完成后不会再出现占用提示，也不会关闭桌面。", FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = secondary }
+                }
+            },
+            PrimaryButtonText = "立即安装",
+            CloseButtonText = "稍后",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot
+        };
+        if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+        {
+            await ShowInfoAsync("更新已取消", $"安装包已保存到：\n{file}\n可稍后手动运行。");
+            return;
+        }
+        if (!UpdateChecker.LaunchInstaller(file))
+        {
+            await ShowErrorAsync("无法启动安装向导", $"请手动运行：\n{file}");
+            return;
+        }
+        // 主动干净退出，避免残留进程让安装器误报「程序正在使用文件」。
+        Close();
+        Environment.Exit(0);
+    }
 
     // ---- 设置窗口 ------------------------------------------------------
 
@@ -1515,7 +1685,7 @@ public sealed partial class MainWindow : Window
     {
         var s = AppSettings.Current;
         var before = (s.Theme, s.ShowGridLines, s.FullRowSelect,
-                      s.SingleClickOpen, s.EscToExit, s.RecentHistory);
+                      s.SingleClickOpen, s.EscToExit, s.RecentHistory, s.CheckUpdatesOnStartup);
 
         var general = new StackPanel { Spacing = 6 };
         var themeBox = new ComboBox { Header = "主题", Width = 220, SelectedIndex = s.Theme };
@@ -1537,6 +1707,9 @@ public sealed partial class MainWindow : Window
                 AppSettings.Save();
                 LoadRecentHistory();
             }));
+        general.Children.Add(MakeSettingRow("启动时检查更新",
+            "开启后仅在启动时做一次只读版本检查；默认关闭，不后台常驻、不自动下载。",
+            s.CheckUpdatesOnStartup, v => { s.CheckUpdatesOnStartup = v; AppSettings.Save(); }));
 
         var view = new StackPanel { Spacing = 6 };
         view.Children.Add(MakeSettingRow("显示网格线", "在文件列表每行之间绘制分隔线。",
@@ -1558,7 +1731,7 @@ public sealed partial class MainWindow : Window
         });
         advanced.Children.Add(new TextBlock
         {
-            Text = "配置只写在上述路径：安装版写用户本地目录，便携版写程序目录；不写注册表、不联网。",
+            Text = "配置只写在上述路径：安装版写用户本地目录，便携版写程序目录；配置读写不写注册表、不联网。",
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
@@ -1616,6 +1789,7 @@ public sealed partial class MainWindow : Window
             s.SingleClickOpen = before.SingleClickOpen;
             s.EscToExit = before.EscToExit;
             s.RecentHistory = before.RecentHistory;
+            s.CheckUpdatesOnStartup = before.CheckUpdatesOnStartup;
             ApplyAll();
             LoadRecentHistory();
         }
@@ -1624,10 +1798,14 @@ public sealed partial class MainWindow : Window
 
     private async Task ShowAboutAsync()
     {
-        var version = typeof(App).Assembly.GetName().Version?.ToString() ?? "1.0";
+        var version = UpdateChecker.CurrentVersion;
         var panel = new StackPanel { Spacing = 8, MinWidth = 320 };
         panel.Children.Add(new TextBlock { Text = "BaleZip", FontSize = 20 });
-        panel.Children.Add(new TextBlock { Text = "干净、无广告、无联网的 Windows 压缩工具", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "干净、无广告的 Windows 压缩工具；默认不联网，仅在主动检查更新时访问项目发布页",
+            TextWrapping = TextWrapping.Wrap
+        });
         panel.Children.Add(new TextBlock { Text = $"版本：{version}" });
         panel.Children.Add(new TextBlock { Text = "压缩内核：7-Zip SDK 26.06 · 进程内调用" });
         panel.Children.Add(new TextBlock
@@ -1672,7 +1850,7 @@ public sealed partial class MainWindow : Window
             await File.WriteAllTextAsync(Path.Combine(src, "封面说明.txt"), "BaleZip 示例素材包", Encoding.UTF8);
             await File.WriteAllTextAsync(Path.Combine(src, "配色规范.css"), "body { color: #2563eb; }", Encoding.UTF8);
             await File.WriteAllTextAsync(Path.Combine(src, "preview.js"), "console.log('BaleZip');", Encoding.UTF8);
-            await File.WriteAllTextAsync(Path.Combine(src, "授权说明.md"), "# BaleZip\n无广告 · 无联网", Encoding.UTF8);
+            await File.WriteAllTextAsync(Path.Combine(src, "授权说明.md"), "# BaleZip\n无广告 · 默认不联网", Encoding.UTF8);
             Trace("files written");
             var archive = Path.Combine(dir, "示例素材包.zip");
             var created = await SevenZipRunner.CreateAsync(new CreateOptions(

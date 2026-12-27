@@ -35,6 +35,15 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesAssociations=yes
+; The shell extension DLL is loaded by explorer.exe, so Restart Manager always
+; reports "Windows Explorer" as the app holding the files to be updated.
+; Letting it terminate explorer crashes the desktop. Disable the automatic
+; close/restart entirely and use restartreplace for any locked file instead.
+CloseApplications=no
+RestartApplications=no
+; Main window holds this mutex while running; installer then asks the user to
+; close BaleZip explicitly instead of guessing which processes to kill.
+AppMutex=BaleZip.SingleInstance
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -44,7 +53,10 @@ Name: "chinesesimp"; MessagesFile: "Languages\ChineseSimplified.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; restartreplace: if a file (typically BaleZipShell.dll held by explorer) is
+; still in use, queue it for replacement on the next reboot instead of
+; terminating the process that holds it. Installation never fails or kills the shell.
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace
 Source: "..\LICENSE-7zip.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-SevenZipSharp.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion

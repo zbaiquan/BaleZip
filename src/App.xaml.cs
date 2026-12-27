@@ -7,6 +7,7 @@ namespace BaleZip;
 public partial class App : Application
 {
     private Window? _window;
+    private static Mutex? _instanceMutex;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
@@ -14,6 +15,10 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        // 安装器 [Setup] AppMutex 用：只表示「本程序进程存活」，不做单实例限制。
+        // 句柄由静态字段持有到进程退出，安装器据此给出明确提示，而不会去结束 explorer。
+        try { _instanceMutex = new Mutex(true, "BaleZip.SingleInstance", out _); }
+        catch { }
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -81,6 +86,7 @@ public partial class App : Application
             var report = await SevenZipRunner.SelfTestAsync();
             report += Environment.NewLine + AppSettings.SelfTest();
             report += Environment.NewLine + FileAssociations.SelfTest();
+            report += Environment.NewLine + UpdateChecker.SelfTest();
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "BaleZip_selftest.txt"), report);
         }
         catch (Exception ex)

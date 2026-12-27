@@ -114,6 +114,8 @@ jobs:
           if ($report -notmatch 'content-match: True' -or $report -notmatch 'test: ok=True' -or $report -notmatch 'single-extract: ok=True') { throw '7-Zip kernel self-test failed' }
           if ($report -notmatch 'directory-pack: ok=True' -or $report -notmatch 'directory-roundtrip: ok=True nested=nested-file') { throw 'Directory round-trip self-test failed' }
           if ($report -notmatch 'association supported-count: 8' -or $report -notmatch 'association mismatch-detect: True') { throw 'File association status assertions failed' }
+          if ($report -notmatch 'update setup-asset-select: True' -or $report -notmatch 'update reject-insecure-url: True') { throw 'Update checker assertions failed' }
+          if ($report -notmatch 'update on-demand-only: true' -or $report -notmatch 'settings updates-default-off: True') { throw 'Update check must stay opt-in' }
           $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
           Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "BaleZip exited immediately with code $($p.ExitCode)" }
@@ -180,7 +182,11 @@ jobs:
           $assocLines = @($iss -split "`r?`n" | Where-Object { $_ -match 'Capabilities\\FileAssociations' })
           if ($assocLines.Count -ne 8) { throw "Expected 8 declared file associations, got $($assocLines.Count)" }
           if ($code -match 'UserChoice' -or $code -match 'Explorer\\FileExts') { throw 'Installer must not write UserChoice / FileExts' }
-          Write-Output 'Installer association declarations OK: 8 extensions, no UserChoice writes.'
+          foreach ($guard in @('CloseApplications=no', 'RestartApplications=no', 'AppMutex=BaleZip.SingleInstance', 'restartreplace')) {
+            if (-not $code.Contains($guard)) { throw "Installer missing shell-safe guard: $guard" }
+          }
+          if ($code -match 'CloseApplications=yes') { throw 'Installer must not let Restart Manager terminate explorer' }
+          Write-Output 'Installer declarations OK: 8 associations, no UserChoice writes, shell-safe replacement.'
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DMyAppVersion=${{ steps.ver.outputs.version }} "packaging\BaleZip.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $setup = "dist\BaleZip-${{ steps.ver.outputs.version }}-Setup.exe"
@@ -197,8 +203,9 @@ jobs:
           body: |
             ## BaleZip ${{ steps.ver.outputs.version }}
 
-            BaleZip 是一个干净、无广告、无联网的 Windows 压缩工具：WinUI 3 原生界面 +
+            BaleZip 是一个干净、无广告的 Windows 压缩工具：WinUI 3 原生界面 +
             7-Zip SDK 的 `7z.dll` **进程内调用**（LGPL，可替换），不启动 `7z.exe` 子进程、无控制台闪框、无后台常驻。
+            默认不联网，仅在「帮助 → 检查更新」或开启启动检查时访问本项目发布页。
 
             **产物**
             - `Setup.exe`：图形安装向导，可选「仅当前用户 / 所有用户」，**全自包含**，装完不再下载任何运行时
@@ -214,6 +221,10 @@ jobs:
             **右键菜单**（安装版）：资源管理器「显示更多选项」里选中文件 / 文件夹 → BaleZip 分组，
             提供压缩为"所在文件夹名.zip"/".7z"、压缩为独立的压缩包、新建压缩包、校验和信息五项，
             注册项随卸载自动清除，可逆。不支持创建 RAR。
+
+            **更新与安装**：帮助菜单「检查更新」可查询本项目最新版本，用户确认后程序内下载并校验安装包、
+            再引导进入安装向导，安装前会主动退出自身；启动检查默认关闭，不会后台常驻或自动下载。
+            安装器不会自动结束资源管理器：若 shell 扩展正被占用，会在下次重启时完成替换，桌面不会中断。
 
             第三方许可见 `LICENSE-7zip.txt`、`LICENSE-SevenZipSharp.txt`、`THIRD-PARTY-NOTICES.md`。
             便携包内 `启动说明.txt` 有简短用法；安装版开始菜单与桌面图标直达主程序。

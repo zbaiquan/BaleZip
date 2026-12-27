@@ -22,7 +22,7 @@
                 <FontIcon Glyph="&#xE8B7;" FontSize="16"
                           Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                 <TextBlock Text="BaleZip" FontSize="13" FontWeight="SemiBold" />
-                <TextBlock Text="轻压 · 无广告 · 无联网" FontSize="11" Margin="8,0,0,0"
+                <TextBlock Text="轻压 · 无广告 · 默认不联网" FontSize="11" Margin="8,0,0,0"
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             </StackPanel>
         </Grid>
@@ -57,6 +57,8 @@
                 <MenuFlyoutItem Text="校验和信息" Click="OnMenuChecksum" />
             </MenuBarItem>
             <MenuBarItem Title="帮助">
+                <MenuFlyoutItem Text="检查更新" Click="OnMenuCheckUpdate" />
+                <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="关于 BaleZip" Click="OnMenuAbout" KeyboardAcceleratorTextOverride="F1" />
                 <MenuFlyoutItem Text="打开安装目录" Click="OnMenuOpenInstallDir" />
             </MenuBarItem>
