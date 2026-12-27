@@ -1588,11 +1588,12 @@ public sealed partial class MainWindow : Window
 
     private static Grid AssocGrid()
     {
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(122) });
+        // 给表格一个不挤压列的最小宽度；窄窗口下由外层横向滚动承载，宽窗口下自动铺满。
+        var grid = new Grid { MinWidth = 520 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(80) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(156) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
         return grid;
     }
 
@@ -1653,7 +1654,14 @@ public sealed partial class MainWindow : Window
         };
         panel.Children.Add(summary);
         var list = new StackPanel();
-        panel.Children.Add(list);
+        panel.Children.Add(new ScrollViewer
+        {
+            Content = list,
+            HorizontalScrollMode = ScrollMode.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        });
 
         void Refresh()
         {

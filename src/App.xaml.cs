@@ -12,6 +12,80 @@ public partial class App : Application
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    /// <summary>
+    /// 按显示器工作区计算初始窗口位置与物理像素尺寸。
+    /// 大屏（含 4K 150%）保持原有的 (100, 80, 1900, 1200) 不变；
+    /// 仅当工作区不足以容纳时收敛，且不把窗口压得小于 XAML 的 MinWidth/MinHeight。
+    /// </summary>
+    internal static (int X, int Y, int Width, int Height) ComputeWindowBounds(
+        int workLeft, int workTop, int workRight, int workBottom, int dpi, bool isUninstall)
+    {
+        const int edge = 12;
+        var workW = Math.Max(1, workRight - workLeft);
+        var workH = Math.Max(1, workBottom - workTop);
+        var desiredW = isUninstall ? 960 : 1900;
+        var desiredH = isUninstall ? 760 : 1200;
+        var scale = Math.Max(96, dpi) / 96.0;
+        var minW = (int)Math.Ceiling(860 * scale);
+        var minH = (int)Math.Ceiling(560 * scale);
+        var maxW = Math.Max(1, workW - edge * 2);
+        var maxH = Math.Max(1, workH - edge * 2);
+        var w = Math.Clamp(Math.Min(desiredW, maxW), Math.Min(minW, maxW), maxW);
+        var h = Math.Clamp(Math.Min(desiredH, maxH), Math.Min(minH, maxH), maxH);
+        var x = Math.Clamp(100, workLeft + edge, Math.Max(workLeft + edge, workRight - w - edge));
+        var y = Math.Clamp(80, workTop + edge, Math.Max(workTop + edge, workBottom - h - edge));
+        return (x, y, w, h);
+    }
+
+    internal static string SelfTest()
+    {
+        var lines = new List<string> { "window bounds:" };
+        var cases = new (string Name, int WorkW, int WorkH, int Dpi, bool Exact)[]
+        {
+            ("4k150", 3840, 2100, 144, true),
+            ("4k100", 3840, 2112, 96, true),
+            ("2k100", 2560, 1400, 96, true),
+            ("1080p100", 1920, 1040, 96, false),
+            ("1080p150", 1920, 1040, 144, false),
+            ("1366x768-125", 1366, 728, 120, false)
+        };
+        foreach (var c in cases)
+        {
+            var b = ComputeWindowBounds(0, 0, c.WorkW, c.WorkH, c.Dpi, false);
+            var inside = b.X >= 0 && b.Y >= 0 && b.X + b.Width <= c.WorkW && b.Y + b.Height <= c.WorkH;
+            var scale = c.Dpi / 96.0;
+            var minOk = b.Width >= 860 * scale - 1 && b.Height >= 560 * scale - 1;
+            var defaultOk = b.X == 100 && b.Y == 80 && b.Width == 1900 && b.Height == 1200;
+            lines.Add($"  {c.Name}: inside={inside} min={minOk} default-kept={(c.Exact ? defaultOk.ToString() : "n/a")} [{b.X},{b.Y} {b.Width}x{b.Height}]");
+            if (!inside || !minOk || (c.Exact && !defaultOk))
+                throw new InvalidOperationException($"Window bounds assertion failed: {c.Name}");
+        }
+        return string.Join(Environment.NewLine, lines);
+    }
+
     public App()
     {
         InitializeComponent();
@@ -43,12 +117,24 @@ public partial class App : Application
         }
         catch { /* 图标缺失时沿用默认 */ }
 
-        // 直接用物理像素设置窗口尺寸，避开 AppWindow.Resize 在高 DPI 下的换算偏差
+        // 直接用物理像素设置窗口尺寸，避开 AppWindow.Resize 在高 DPI 下的换算偏差；
+        // 按所在显示器工作区收敛，4K 150% 等大屏保持原有尺寸与位置不变。
         var hwnd = WindowNative.GetWindowHandle(_window);
-        if (_window is UninstallWindow)
-            SetWindowPos(hwnd, IntPtr.Zero, 100, 80, 960, 760, 0x0004 /* SWP_NOZORDER */);
-        else
-            SetWindowPos(hwnd, IntPtr.Zero, 100, 80, 1900, 1200, 0x0004 /* SWP_NOZORDER */);
+        int wx = 100, wy = 80, ww = 1900, wh = 1200;
+        try
+        {
+            var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (GetMonitorInfo(monitor, ref info))
+            {
+                var bounds = ComputeWindowBounds(
+                    info.rcWork.Left, info.rcWork.Top, info.rcWork.Right, info.rcWork.Bottom,
+                    (int)GetDpiForWindow(hwnd), _window is UninstallWindow);
+                (wx, wy, ww, wh) = bounds;
+            }
+        }
+        catch { /* 取不到显示器信息时回退到默认尺寸 */ }
+        SetWindowPos(hwnd, IntPtr.Zero, wx, wy, ww, wh, 0x0004 /* SWP_NOZORDER */);
 
         if (_window is MainWindow main)
         {
@@ -87,6 +173,7 @@ public partial class App : Application
             report += Environment.NewLine + AppSettings.SelfTest();
             report += Environment.NewLine + FileAssociations.SelfTest();
             report += Environment.NewLine + UpdateChecker.SelfTest();
+            report += Environment.NewLine + SelfTest();
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "BaleZip_selftest.txt"), report);
         }
         catch (Exception ex)

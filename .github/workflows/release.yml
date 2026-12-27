@@ -116,6 +116,7 @@ jobs:
           if ($report -notmatch 'association supported-count: 8' -or $report -notmatch 'association mismatch-detect: True') { throw 'File association status assertions failed' }
           if ($report -notmatch 'update setup-asset-select: True' -or $report -notmatch 'update reject-insecure-url: True') { throw 'Update checker assertions failed' }
           if ($report -notmatch 'update on-demand-only: true' -or $report -notmatch 'settings updates-default-off: True') { throw 'Update check must stay opt-in' }
+          if ($report -notmatch '4k150: inside=True min=True default-kept=True \[100,80 1900x1200\]' -or $report -notmatch '1080p100: inside=True min=True default-kept=n/a') { throw 'Window bounds assertions failed' }
           $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
           Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "BaleZip exited immediately with code $($p.ExitCode)" }
