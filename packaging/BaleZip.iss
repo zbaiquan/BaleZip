@@ -34,6 +34,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+ChangesAssociations=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -63,3 +64,23 @@ Root: HKA; Subkey: "Software\Classes\CLSID\{{D72168A8-2870-49C3-B201-1A0679FD53D
 ; Files and folders: a static verb that hands the menu over to the COM command above.
 Root: HKA; Subkey: "Software\Classes\*\shell\BaleZip"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D6}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Directory\shell\BaleZip"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D6}"; Flags: uninsdeletekey
+
+; File associations: declare capabilities only, never write UserChoice.
+; Windows 8+ protects the per-user default with UserChoice hashes, so the user
+; must pick BaleZip in system settings. These keys only make us a candidate.
+; RegisteredApplications is a shared key: remove ONLY our own value on uninstall.
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "BaleZip"; ValueData: "Software\BaleZip\Capabilities"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\BaleZip\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "BaleZip"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\BaleZip\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "BaleZip - clean, ad-free Windows archive tool"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\BaleZip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".zip"; ValueData: "BaleZip.Archive"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\BaleZip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".7z"; ValueData: "BaleZip.Archive"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\BaleZip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tar"; ValueData: "BaleZip.Archive"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\BaleZip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gz"; ValueData: "BaleZip.Archive"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\BaleZip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xz"; ValueData: "BaleZip.Archive"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\BaleZip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bz2"; ValueData: "BaleZip.Archive"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\BaleZip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wim"; ValueData: "BaleZip.Archive"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\BaleZip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".001"; ValueData: "BaleZip.Archive"; Flags: uninsdeletekey
+; ProgId: the open verb only forwards the file path to the main window.
+Root: HKA; Subkey: "Software\Classes\BaleZip.Archive"; ValueType: string; ValueName: ""; ValueData: "BaleZip Archive"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\BaleZip.Archive\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Assets\BaleZip.ico"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\BaleZip.Archive\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""; Flags: uninsdeletekey

@@ -113,6 +113,7 @@ jobs:
           Write-Output $report
           if ($report -notmatch 'content-match: True' -or $report -notmatch 'test: ok=True' -or $report -notmatch 'single-extract: ok=True') { throw '7-Zip kernel self-test failed' }
           if ($report -notmatch 'directory-pack: ok=True' -or $report -notmatch 'directory-roundtrip: ok=True nested=nested-file') { throw 'Directory round-trip self-test failed' }
+          if ($report -notmatch 'association supported-count: 8' -or $report -notmatch 'association mismatch-detect: True') { throw 'File association status assertions failed' }
           $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
           Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "BaleZip exited immediately with code $($p.ExitCode)" }
@@ -170,6 +171,16 @@ jobs:
       - name: Build UI installer
         shell: pwsh
         run: |
+          # Capabilities are declarations only: never write UserChoice / FileExts defaults.
+          $iss = Get-Content 'packaging\BaleZip.iss' -Raw
+          $code = ($iss -split "`r?`n" | Where-Object { $_ -and -not $_.TrimStart().StartsWith(';') }) -join "`n"
+          foreach ($needle in @('Software\RegisteredApplications', 'Software\BaleZip\Capabilities\FileAssociations', 'BaleZip.Archive\shell\open\command')) {
+            if (-not $code.Contains($needle)) { throw "Installer missing association declaration: $needle" }
+          }
+          $assocLines = @($iss -split "`r?`n" | Where-Object { $_ -match 'Capabilities\\FileAssociations' })
+          if ($assocLines.Count -ne 8) { throw "Expected 8 declared file associations, got $($assocLines.Count)" }
+          if ($code -match 'UserChoice' -or $code -match 'Explorer\\FileExts') { throw 'Installer must not write UserChoice / FileExts' }
+          Write-Output 'Installer association declarations OK: 8 extensions, no UserChoice writes.'
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DMyAppVersion=${{ steps.ver.outputs.version }} "packaging\BaleZip.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $setup = "dist\BaleZip-${{ steps.ver.outputs.version }}-Setup.exe"

@@ -31,8 +31,7 @@ public sealed partial class MainWindow : Window
     private UISettings? _uiSettings;
     private DateTime _lastItemClick;
 
-    private static readonly string[] ArchiveExtensions =
-        { ".zip", ".7z", ".tar", ".gz", ".xz", ".bz2", ".wim", ".001" };
+    private static readonly string[] ArchiveExtensions = FileAssociations.SupportedExtensions;
 
     public MainWindow()
     {
@@ -1415,6 +1414,103 @@ public sealed partial class MainWindow : Window
         return panel;
     }
 
+    // ---- 文件关联状态页（只读） ----------------------------------------
+
+    private static Grid AssocGrid()
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(122) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(156) });
+        return grid;
+    }
+
+    private static void FillAssocRow(Grid grid, string ext, string capability, string app, string status,
+                                    bool header = false, bool warning = false)
+    {
+        var cells = new[] { ext, capability, app, status };
+        for (var i = 0; i < cells.Length; i++)
+        {
+            var warn = warning && !header && i == 3;
+            var text = new TextBlock
+            {
+                Text = cells[i],
+                FontSize = 11,
+                Margin = new Thickness(0, 3, 0, 3),
+                TextWrapping = TextWrapping.Wrap,
+                FontWeight = header || warn
+                    ? Microsoft.UI.Text.FontWeights.SemiBold
+                    : Microsoft.UI.Text.FontWeights.Normal,
+                Foreground = warn
+                    ? new SolidColorBrush(Colors.OrangeRed)
+                    : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            };
+            Grid.SetColumn(text, i);
+            grid.Children.Add(text);
+        }
+    }
+
+    private static StackPanel BuildAssociationPanel()
+    {
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "只读展示系统里各扩展名当前的默认应用。此页不修改任何设置，也不会替你设为默认应用。",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+
+        var buttonRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var openSettings = new Button { Content = "打开系统默认应用设置" };
+        openSettings.Click += (_, _) =>
+        {
+            // 只弹系统设置页面，是否改、改成什么都由用户在系统里亲手决定。
+            try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); }
+            catch { }
+        };
+        var refresh = new Button { Content = "重新查询" };
+        buttonRow.Children.Add(openSettings);
+        buttonRow.Children.Add(refresh);
+        panel.Children.Add(buttonRow);
+
+        var summary = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        };
+        panel.Children.Add(summary);
+        var list = new StackPanel();
+        panel.Children.Add(list);
+
+        void Refresh()
+        {
+            list.Children.Clear();
+            var header = AssocGrid();
+            FillAssocRow(header, "扩展名", "支持情况", "当前默认应用", "状态", header: true);
+            list.Children.Add(header);
+
+            var items = FileAssociations.Query();
+            foreach (var item in items)
+            {
+                var row = AssocGrid();
+                FillAssocRow(row, item.Extension, item.Capability, item.DefaultAppText, item.StatusText,
+                             warning: item.NeedsReview);
+                list.Children.Add(row);
+            }
+            var bad = items.Count(i => i.NeedsReview);
+            summary.Text = bad == 0
+                ? "当前没有发现超出能力范围的关联。"
+                : $"发现 {bad} 项超出能力范围却指向 BaleZip，建议到系统设置里改回系统默认，避免双击报错。";
+        }
+
+        refresh.Click += (_, _) => Refresh();
+        Refresh();
+        return panel;
+    }
+
     private async Task ShowSettingsAsync()
     {
         var s = AppSettings.Current;
@@ -1477,9 +1573,9 @@ public sealed partial class MainWindow : Window
         };
         advanced.Children.Add(openConfig);
 
-        var panels = new[] { general, view, advanced };
+        var panels = new[] { general, view, advanced, BuildAssociationPanel() };
         var nav = new ListView { Width = 160, SelectionMode = ListViewSelectionMode.Single };
-        foreach (var name in new[] { "常规", "查看", "高级" }) nav.Items.Add(name);
+        foreach (var name in new[] { "常规", "查看", "高级", "文件关联" }) nav.Items.Add(name);
         var right = new ScrollViewer
         {
             Padding = new Thickness(20, 4, 8, 4),
@@ -1507,7 +1603,7 @@ public sealed partial class MainWindow : Window
             Content = body,
             XamlRoot = RootGrid.XamlRoot
         };
-        var width = Math.Min(720.0, Math.Max(520.0, RootGrid.ActualWidth - 160));
+        var width = Math.Min(780.0, Math.Max(560.0, RootGrid.ActualWidth - 160));
         dialog.Resources["ContentDialogMinWidth"] = width;
         dialog.Resources["ContentDialogMaxWidth"] = width;
 
