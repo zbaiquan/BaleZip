@@ -25,8 +25,9 @@ Thumbs.db
 # Local environment notes (machine-specific paths)
 .env
 
-# Local development references (competitive UI research, not shipped)
-docs/同类压缩软件对标规划.md
-docs/同类压缩软件界面示例.html
+# 本地开发参考草稿（不随发布物分发）
 docs/*对标*.md
 docs/*界面示例*.html
+
+# 本地工作日志（不含产品代码，不随仓库分发）
+.workbuddy/
