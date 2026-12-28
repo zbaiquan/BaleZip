@@ -205,8 +205,8 @@ public static class UpdateChecker
         using var response = await CheckClient.GetAsync(LatestApi, HttpCompletionOption.ResponseHeadersRead, ct);
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
         {
-            if (await IsRateLimitAsync(response, ct, out var resetAt))
-                throw new UpdateRateLimitedException(resetAt);
+            var (limited, resetAt) = await IsRateLimitAsync(response, ct);
+            if (limited) throw new UpdateRateLimitedException(resetAt);
             return null;
         }
         if (!response.IsSuccessStatusCode) return null;
@@ -214,9 +214,9 @@ public static class UpdateChecker
         return ParseRelease(json);
     }
 
-    private static async Task<bool> IsRateLimitAsync(HttpResponseMessage response, CancellationToken ct, out DateTimeOffset? resetAt)
+    private static async Task<(bool Limited, DateTimeOffset? ResetAt)> IsRateLimitAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        resetAt = null;
+        DateTimeOffset? resetAt = null;
         string? remaining = null, resetRaw = null;
         if (response.Headers.TryGetValues("X-RateLimit-Remaining", out var rem))
             remaining = string.Join(",", rem).Trim();
@@ -226,13 +226,13 @@ public static class UpdateChecker
         {
             try { resetAt = DateTimeOffset.FromUnixTimeSeconds(unix).ToLocalTime(); } catch { }
         }
-        if (remaining == "0") return true;
+        if (remaining == "0") return (true, resetAt);
         try
         {
             var body = await response.Content.ReadAsStringAsync(ct);
-            return IsRateLimitBody(body.Length > 4096 ? body[..4096] : body);
+            return (IsRateLimitBody(body.Length > 4096 ? body[..4096] : body), resetAt);
         }
-        catch { return false; }
+        catch { return (false, resetAt); }
     }
 
     /// <summary>用户确认后流式下载安装包；校验大小与 PE 头，失败时删除临时文件。</summary>
