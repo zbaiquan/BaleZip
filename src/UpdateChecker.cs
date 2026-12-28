@@ -1,7 +1,18 @@
 using System.Diagnostics;
+using System.Net;
 using System.Text.Json;
 
 namespace BaleZip;
+
+/// <summary>Release 查询被临时限流（同出口 IP 共享额度），与普通网络错误区分。</summary>
+public sealed class UpdateRateLimitedException : Exception
+{
+    /// <summary>X-RateLimit-Reset 换算的本地恢复时间；仅用于诊断，不对用户展示。</summary>
+    public DateTimeOffset? ResetAt { get; }
+
+    public UpdateRateLimitedException(DateTimeOffset? resetAt = null) : base("Release check is rate limited")
+        => ResetAt = resetAt;
+}
 
 public sealed class UpdateInfo
 {
@@ -23,6 +34,7 @@ public static class UpdateChecker
 {
     public const string ReleasePage = "https://github.com/zbaiquan/BaleZip/releases/latest";
     private const string LatestApi = "https://api.github.com/repos/zbaiquan/BaleZip/releases/latest";
+    internal const string InstallMarkerName = "BaleZip-installing.flag";
 
     private static readonly HttpClient CheckClient = NewClient(TimeSpan.FromSeconds(15));
     private static readonly HttpClient DownloadClient = NewClient(Timeout.InfiniteTimeSpan);
@@ -48,15 +60,66 @@ public static class UpdateChecker
     }
 
     /// <summary>优先用配置目录下的 updates；若无写权限则回退到用户本地目录，绝不写 Program Files。</summary>
-    internal static string WritableUpdatesDirectory()
+    private static IEnumerable<string> CandidateUpdateDirectories()
     {
         var preferred = UpdatesDirectory;
-        if (TryPrepare(preferred)) return preferred;
+        yield return preferred;
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var fallback = Path.Combine(string.IsNullOrEmpty(local) ? Path.GetTempPath() : local, "BaleZip", "updates");
-        if (!string.Equals(preferred, fallback, StringComparison.OrdinalIgnoreCase) && TryPrepare(fallback))
-            return fallback;
-        return preferred;
+        if (!string.Equals(preferred, fallback, StringComparison.OrdinalIgnoreCase))
+            yield return fallback;
+    }
+
+    internal static string WritableUpdatesDirectory()
+    {
+        foreach (var dir in CandidateUpdateDirectories())
+            if (TryPrepare(dir)) return dir;
+        return UpdatesDirectory;
+    }
+
+    internal static bool IsRateLimitBody(string body) =>
+        body.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+        || body.Contains("abuse detection", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>仅在启动安装器后写标记；新版启动后据此清理已完成的下载缓存，不常驻后台进程。</summary>
+    internal static void MarkInstallerLaunched()
+    {
+        foreach (var dir in CandidateUpdateDirectories())
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) continue;
+                File.WriteAllText(Path.Combine(dir, InstallMarkerName), CurrentVersion);
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>只清理「立即安装」后的自身下载缓存；用户选「稍后」时不写标记，安装包保留供手动运行。</summary>
+    public static void CleanupAfterInstall()
+    {
+        foreach (var dir in CandidateUpdateDirectories())
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) continue;
+                var marker = Path.Combine(dir, InstallMarkerName);
+                if (!File.Exists(marker)) continue;
+                foreach (var file in Directory.EnumerateFiles(dir))
+                {
+                    var name = Path.GetFileName(file);
+                    if (name.Equals(InstallMarkerName, StringComparison.OrdinalIgnoreCase)
+                        || name.EndsWith(".part", StringComparison.OrdinalIgnoreCase)
+                        || (name.StartsWith("BaleZip-", StringComparison.OrdinalIgnoreCase)
+                            && name.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        try { File.Delete(file); } catch { }
+                    }
+                }
+                try { if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch { }
+            }
+            catch { }
+        }
     }
 
     private static string FormatVersion(Version? v) =>
@@ -136,13 +199,40 @@ public static class UpdateChecker
         };
     }
 
-    /// <summary>只读查询最新版本；返回 null 表示无 Release / 无法访问，调用方负责友好提示。</summary>
+    /// <summary>只读查询最新版本；返回 null 表示无 Release / 无法访问，限流时抛 UpdateRateLimitedException。</summary>
     public static async Task<UpdateInfo?> CheckAsync(CancellationToken ct = default)
     {
         using var response = await CheckClient.GetAsync(LatestApi, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            if (await IsRateLimitAsync(response, ct, out var resetAt))
+                throw new UpdateRateLimitedException(resetAt);
+            return null;
+        }
         if (!response.IsSuccessStatusCode) return null;
         var json = await response.Content.ReadAsStringAsync(ct);
         return ParseRelease(json);
+    }
+
+    private static async Task<bool> IsRateLimitAsync(HttpResponseMessage response, CancellationToken ct, out DateTimeOffset? resetAt)
+    {
+        resetAt = null;
+        string? remaining = null, resetRaw = null;
+        if (response.Headers.TryGetValues("X-RateLimit-Remaining", out var rem))
+            remaining = string.Join(",", rem).Trim();
+        if (response.Headers.TryGetValues("X-RateLimit-Reset", out var rst))
+            resetRaw = string.Join(",", rst).Trim();
+        if (long.TryParse(resetRaw, out var unix) && unix > 0)
+        {
+            try { resetAt = DateTimeOffset.FromUnixTimeSeconds(unix).ToLocalTime(); } catch { }
+        }
+        if (remaining == "0") return true;
+        try
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            return IsRateLimitBody(body.Length > 4096 ? body[..4096] : body);
+        }
+        catch { return false; }
     }
 
     /// <summary>用户确认后流式下载安装包；校验大小与 PE 头，失败时删除临时文件。</summary>
@@ -206,6 +296,7 @@ public static class UpdateChecker
         try
         {
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            MarkInstallerLaunched();
             return true;
         }
         catch
@@ -241,6 +332,10 @@ public static class UpdateChecker
             lines.Add("update release-parse: EXCEPTION " + ex.Message);
         }
         lines.Add($"update on-demand-only: true");
+        const string rateLimitSample = "{\"message\":\"API rate limit exceeded\"}";
+        const string plainSample = "{\"message\":\"Not Found\"}";
+        lines.Add($"update rate-limit-body-detect: {IsRateLimitBody(rateLimitSample) && !IsRateLimitBody(plainSample)}");
+        lines.Add($"update install-cleanup-marker: {InstallMarkerName == "BaleZip-installing.flag"}");
         var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         var outsidePf = !AppSettings.IsUnder(UpdatesDirectory, pf) && !AppSettings.IsUnder(UpdatesDirectory, pf86);

@@ -169,6 +169,12 @@ if (Test-Path -LiteralPath $Dir) {
   if ($left.Count -eq 0) { Remove-Item -LiteralPath $Dir -Force }
 }
 
+$upd = Join-Path $env:LOCALAPPDATA 'BaleZip\updates'
+if (Test-Path -LiteralPath $upd) {
+  Get-ChildItem -LiteralPath $upd -File | Where-Object { $_.Name -eq 'BaleZip-installing.flag' -or $_.Name -like 'BaleZip-*-Setup.exe' -or $_.Name -like '*.part' } | Remove-Item -Force
+  if (@(Get-ChildItem -LiteralPath $upd -Force).Count -eq 0) { Remove-Item -LiteralPath $upd -Force }
+}
+
 $tmp = $env:TEMP
 $prev = Join-Path $tmp 'BaleZip-Preview'
 if (Test-Path -LiteralPath $prev) { Remove-Item -LiteralPath $prev -Recurse -Force }

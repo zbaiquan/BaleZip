@@ -57,6 +57,8 @@ public sealed partial class MainWindow : Window
                 _pendingShell = null;
                 _ = RunShellCommandAsync(pending.Verb, pending.Paths);
             }
+            // 上次「立即安装」留下的下载缓存，在新版启动后静默清理，不留后台进程。
+            UpdateChecker.CleanupAfterInstall();
             // 仅当用户显式开启时才联网，且只做一次只读版本检查；
             // 发现新版本只提醒，绝不自动下载或安装。
             if (AppSettings.Current.CheckUpdatesOnStartup)
@@ -1416,6 +1418,14 @@ public sealed partial class MainWindow : Window
         UpdateInfo? info = null;
         string? error = null;
         try { info = await UpdateChecker.CheckAsync(); }
+        catch (UpdateRateLimitedException)
+        {
+            // 临时限流不打扰启动检查；手动检查只给温和提示，不暴露接口与额度细节。
+            if (userInitiated)
+                await ShowInfoAsync("检查更新",
+                    $"暂时没能取到更新信息，过一会儿再试就好。\n当前版本：{UpdateChecker.CurrentVersion}");
+            return;
+        }
         catch (Exception ex) { error = ex.Message; }
 
         if (error is not null)
