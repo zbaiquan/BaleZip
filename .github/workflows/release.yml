@@ -210,6 +210,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
+          try {
           $tag = '${{ steps.ver.outputs.tag }}'
           $version = '${{ steps.ver.outputs.version }}'
           $lines = New-Object 'System.Collections.Generic.List[string]'
@@ -251,9 +252,16 @@ jobs:
           }
           if ($lines.Count -eq 0) { $lines.Add('- 本次版本无功能变更。') }
           $delim = 'BALEZIP_NOTES_' + [guid]::NewGuid().ToString('N')
-          $text = "`n$delim<<`n$($lines -join "`n")`n$delim`n"
+          $text = "notes<<$delim`n$($lines -join "`n")`n$delim`n"
           [IO.File]::AppendAllText($env:GITHUB_OUTPUT, $text, (New-Object System.Text.UTF8Encoding($false)))
           Write-Output "Release notes generated ($($lines.Count) items) for $prevTag..$tag."
+          } catch {
+            $msg = ($_.Exception.Message -replace "[\r\n]+", ' ') -replace ':', ' '
+            $delim = 'BALEZIP_NOTES_' + [guid]::NewGuid().ToString('N')
+            $text = "notes<<$delim`n- 本次版本无功能变更。`n$delim`n"
+            [IO.File]::AppendAllText($env:GITHUB_OUTPUT, $text, (New-Object System.Text.UTF8Encoding($false)))
+            Write-Output "::warning::Release notes fallback: $msg"
+          }
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
