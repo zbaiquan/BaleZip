@@ -16,6 +16,7 @@ public sealed class AppSettings
     public bool RecentHistory { get; set; } = true;
     // 默认关闭：程序不会在启动时联网，只有用户开启后才做一次只读版本检查。
     public bool CheckUpdatesOnStartup { get; set; } = false;
+    public double SidebarWidth { get; set; } = 202;
     public List<string> RecentFiles { get; set; } = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -75,6 +76,9 @@ public sealed class AppSettings
             var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(ConfigPath), JsonOptions);
             if (loaded is null) return;
             loaded.Theme = Math.Clamp(loaded.Theme, 0, 2);
+            if (double.IsNaN(loaded.SidebarWidth) || double.IsInfinity(loaded.SidebarWidth) || loaded.SidebarWidth <= 0)
+                loaded.SidebarWidth = 202;
+            loaded.SidebarWidth = Math.Clamp(loaded.SidebarWidth, 150, 380);
             loaded.RecentFiles = (loaded.RecentFiles ?? new List<string>())
                 .Where(p => !string.IsNullOrWhiteSpace(p))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -118,6 +122,7 @@ public sealed class AppSettings
                 EscToExit = true,
                 RecentHistory = false,
                 CheckUpdatesOnStartup = true,
+                SidebarWidth = 268,
                 RecentFiles = new List<string> { @"C:\tmp\sample.zip" }
             };
             File.WriteAllText(path, JsonSerializer.Serialize(sample, JsonOptions));
@@ -132,6 +137,7 @@ public sealed class AppSettings
                 lines.Add($"  esc-to-exit: {back.EscToExit}");
                 lines.Add($"  recent-history: {!back.RecentHistory}");
                 lines.Add($"  check-updates-on-startup: {back.CheckUpdatesOnStartup}");
+                lines.Add($"  sidebar-width: {back.SidebarWidth == 268}");
                 lines.Add($"  recent-files: {back.RecentFiles.Count == 1}");
             }
             lines.Add("settings no-registry/no-network: true");

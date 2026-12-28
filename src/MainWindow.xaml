@@ -96,22 +96,56 @@
         <!-- 主体 -->
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="202" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="SidebarColumn" Width="202" MinWidth="150" MaxWidth="380" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="*" MinWidth="400" />
             </Grid.ColumnDefinitions>
 
             <!-- 侧栏 -->
-            <Border Grid.Column="0" Padding="10,16,10,16"
-                    Background="{ThemeResource LayerFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                    BorderThickness="0,0,1,0">
+            <Border x:Name="SidebarBorder" Grid.Column="0" Padding="10,16,8,16"
+                    Background="{ThemeResource LayerFillColorDefaultBrush}">
                 <StackPanel Spacing="4">
-                    <TextBlock Text="最近打开" FontSize="11" FontWeight="SemiBold"
-                               Margin="10,0,0,6"
+                    <Grid Margin="10,0,6,6">
+                        <TextBlock Text="最近打开" FontSize="11" FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        <HyperlinkButton x:Name="ClearRecentButton" Content="清空"
+                                         FontSize="11" Padding="0" VerticalAlignment="Center"
+                                         HorizontalAlignment="Right"
+                                         Visibility="Collapsed"
+                                         Click="OnClearRecentClick"
+                                         ToolTipService.ToolTip="清空最近打开记录，不会删除压缩包文件" />
+                    </Grid>
+                    <TextBlock x:Name="RecentEmptyText" Text="暂无记录" FontSize="11"
+                               Margin="10,4,0,0"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                     <ListView x:Name="ArchiveList" SelectionMode="Single"
-                              IsItemClickEnabled="True" ItemClick="OnArchiveClick">
-                        <ListViewItem Content="尚未打开压缩包" IsEnabled="False" />
+                              IsItemClickEnabled="True" ItemClick="OnArchiveClick"
+                              ContainerContentChanging="OnRecentContainerChanging">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Grid Padding="4,2,0,2"
+                                      PointerEntered="OnRecentItemPointerEntered"
+                                      PointerExited="OnRecentItemPointerExited">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding}" FontSize="12"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Button x:Name="RecentRemoveButton" Grid.Column="1"
+                                            Width="24" Height="24" Padding="0" Opacity="0"
+                                            Background="Transparent" BorderThickness="0"
+                                            VerticalAlignment="Center"
+                                            Click="OnRemoveRecentClick"
+                                            ToolTipService.ToolTip="从最近打开中移除">
+                                        <FontIcon Glyph="&#xE711;" FontSize="11" />
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
                     </ListView>
 
                     <TextBlock Text="筛选" FontSize="11" FontWeight="SemiBold"
@@ -132,8 +166,20 @@
                 </StackPanel>
             </Border>
 
+            <!-- 可左右拖动的分隔条 -->
+            <Border x:Name="SidebarSplitter" Grid.Column="1" Width="6"
+                    Background="Transparent"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="1,0,0,0"
+                    PointerEntered="OnSplitterPointerEntered"
+                    PointerExited="OnSplitterPointerExited"
+                    PointerPressed="OnSplitterPointerPressed"
+                    PointerMoved="OnSplitterPointerMoved"
+                    PointerReleased="OnSplitterPointerReleased"
+                    PointerCanceled="OnSplitterPointerCanceled" />
+
             <!-- 内容区 -->
-            <Grid Grid.Column="1" Padding="20,18,20,16" RowSpacing="14">
+            <Grid Grid.Column="2" Padding="20,18,20,16" RowSpacing="14">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />

@@ -13,6 +13,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using System.Runtime.InteropServices;
 
 namespace BaleZip;
 
@@ -30,6 +31,19 @@ public sealed partial class MainWindow : Window
     private (string Verb, IReadOnlyList<string> Paths)? _pendingShell;
     private UISettings? _uiSettings;
     private DateTime _lastItemClick;
+    private const double DefaultSidebarWidth = 202;
+    private const double MinSidebarWidth = 150;
+    private const double MaxSidebarWidth = 380;
+    private const int IdcSizeWe = 13;
+    private const int IdcArrow = 32512;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr LoadCursor(IntPtr hInstance, int lpCursorName);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCursor(IntPtr hCursor);
+    private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
+    private string? _suppressedRecentPath;
+    private DateTime _suppressedRecentUntil;
 
     private static readonly string[] ArchiveExtensions = FileAssociations.SupportedExtensions;
 
@@ -1130,7 +1144,12 @@ public sealed partial class MainWindow : Window
 
     private async void OnArchiveClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is string name) await OpenArchiveAsync(name, _currentPassword);
+        if (e.ClickedItem is not string name) return;
+        // 点悬浮删除按钮时，ListView 偶尔仍会把同一次点击派发为 ItemClick；
+        // 短暂拦截刚被移除的路径，避免「删掉又立刻重新打开」。
+        if (string.Equals(name, _suppressedRecentPath, StringComparison.OrdinalIgnoreCase)
+            && DateTime.UtcNow < _suppressedRecentUntil) return;
+        await OpenArchiveAsync(name, _currentPassword);
     }
 
     private void OnFilterClick(object sender, ItemClickEventArgs e)
@@ -1235,7 +1254,16 @@ public sealed partial class MainWindow : Window
 
     private void ApplyRecentVisibility()
     {
-        ArchiveList.Visibility = AppSettings.Current.RecentHistory ? Visibility.Visible : Visibility.Collapsed;
+        var enabled = AppSettings.Current.RecentHistory;
+        ArchiveList.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        RecentEmptyText.Visibility = enabled && _recentArchives.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearRecentButton.Visibility = enabled && _recentArchives.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ApplySidebarWidth()
+    {
+        var width = Math.Clamp(AppSettings.Current.SidebarWidth, MinSidebarWidth, MaxSidebarWidth);
+        SidebarColumn.Width = new GridLength(width);
     }
 
     private void ApplyAll()
@@ -1243,6 +1271,7 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         ApplyListOptions();
         ApplyRecentVisibility();
+        ApplySidebarWidth();
     }
 
     private void LoadRecentHistory()
@@ -1255,14 +1284,178 @@ public sealed partial class MainWindow : Window
 
     private void RecordRecentArchive(string path)
     {
-        if (!AppSettings.Current.RecentHistory) { _recentArchives.Clear(); return; }
-        if (!_recentArchives.Contains(path))
-        {
-            _recentArchives.Insert(0, path);
-            while (_recentArchives.Count > 12) _recentArchives.RemoveAt(_recentArchives.Count - 1);
-        }
+        if (!AppSettings.Current.RecentHistory) { _recentArchives.Clear(); ApplyRecentVisibility(); return; }
+        // 重新打开已有记录时移到最前，保证列表按最近使用排序。
+        var existing = _recentArchives.FirstOrDefault(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null) _recentArchives.Remove(existing);
+        _recentArchives.Insert(0, path);
+        while (_recentArchives.Count > 12) _recentArchives.RemoveAt(_recentArchives.Count - 1);
         AppSettings.Current.RecentFiles = _recentArchives.Take(12).ToList();
         AppSettings.Save();
+        ApplyRecentVisibility();
+    }
+
+    // ---- 最近打开：悬浮删除、右键菜单、一键清空 --------------------------------
+
+    private void OnRecentContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs e)
+    {
+        if (e.InRecycleQueue) return;
+        if (e.ItemContainer is not ListViewItem item || e.Item is not string path) return;
+        // 复用的容器先复位悬浮删除按钮，避免残留上一项的悬浮态。
+        DispatcherQueue.TryEnqueue(() => SetRecentRemoveButtonOpacity(item, 0));
+
+        var flyout = new MenuFlyout();
+        var remove = new MenuFlyoutItem
+        {
+            Text = "从最近打开中移除",
+            Icon = new FontIcon { Glyph = "\uE711" }
+        };
+        remove.Click += (_, _) => RemoveRecentArchive(path);
+        var clear = new MenuFlyoutItem
+        {
+            Text = "清空最近打开",
+            Icon = new FontIcon { Glyph = "\uE74D" }
+        };
+        clear.Click += (_, _) => _ = ClearRecentArchivesAsync();
+        flyout.Items.Add(remove);
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        flyout.Items.Add(clear);
+        item.ContextFlyout = flyout;
+        ToolTipService.SetToolTip(item, path);
+    }
+
+    private void OnRecentItemPointerEntered(object sender, PointerRoutedEventArgs e) =>
+        SetRecentRemoveButtonOpacity(sender, 1);
+
+    private void OnRecentItemPointerExited(object sender, PointerRoutedEventArgs e) =>
+        SetRecentRemoveButtonOpacity(sender, 0);
+
+    private static void SetRecentRemoveButtonOpacity(object sender, double opacity)
+    {
+        if (sender is not FrameworkElement root) return;
+        var button = FindRecentRemoveButton(root);
+        if (button is not null) button.Opacity = opacity;
+    }
+
+    private static Button? FindRecentRemoveButton(DependencyObject node)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(node);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            if (child is Button button && button.Name == "RecentRemoveButton") return button;
+            var found = FindRecentRemoveButton(child);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private void OnRemoveRecentClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && button.DataContext is string path)
+            RemoveRecentArchive(path);
+    }
+
+    private void RemoveRecentArchive(string path)
+    {
+        var removed = _recentArchives.FirstOrDefault(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        if (removed is null) return;
+        _recentArchives.Remove(removed);
+        AppSettings.Current.RecentFiles.RemoveAll(p => string.Equals(p, removed, StringComparison.OrdinalIgnoreCase));
+        _suppressedRecentPath = removed;
+        _suppressedRecentUntil = DateTime.UtcNow.AddMilliseconds(250);
+        AppSettings.Save();
+        ApplyRecentVisibility();
+        StatusRight.Text = "已从最近打开移除";
+    }
+
+    private void OnClearRecentClick(object sender, RoutedEventArgs e) => _ = ClearRecentArchivesAsync();
+
+    private async Task ClearRecentArchivesAsync()
+    {
+        if (_recentArchives.Count == 0) return;
+        var dialog = new ContentDialog
+        {
+            Title = "清空最近打开",
+            Content = "确定清空所有最近打开记录吗？只会清除列表记录，不会删除任何压缩包文件。",
+            PrimaryButtonText = "清空",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = RootGrid.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        _recentArchives.Clear();
+        AppSettings.Current.RecentFiles.Clear();
+        AppSettings.Save();
+        ApplyRecentVisibility();
+        StatusRight.Text = "已清空最近打开";
+    }
+
+    // ---- 侧栏分隔条拖动与宽度持久化 ------------------------------------------
+
+    private bool _splitterDragging;
+    private double _splitterStartX;
+    private double _splitterStartWidth;
+
+    private void OnSplitterPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        SetCursor(LoadCursor(IntPtr.Zero, IdcSizeWe));
+        if (sender is Border splitter)
+            splitter.Background = (Brush)Application.Current.Resources["ControlFillColorSecondaryBrush"];
+    }
+
+    private void OnSplitterPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_splitterDragging)
+        {
+            SetCursor(LoadCursor(IntPtr.Zero, IdcArrow));
+            if (sender is Border splitter) splitter.Background = TransparentBrush;
+        }
+    }
+
+    private void OnSplitterPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        _splitterDragging = true;
+        _splitterStartX = e.GetCurrentPoint(RootGrid).Position.X;
+        _splitterStartWidth = SidebarColumn.ActualWidth;
+        SetCursor(LoadCursor(IntPtr.Zero, IdcSizeWe));
+        if (sender is UIElement element) element.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnSplitterPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_splitterDragging) return;
+        SetCursor(LoadCursor(IntPtr.Zero, IdcSizeWe));
+        var x = e.GetCurrentPoint(RootGrid).Position.X;
+        var width = Math.Clamp(_splitterStartWidth + (x - _splitterStartX), MinSidebarWidth, MaxSidebarWidth);
+        SidebarColumn.Width = new GridLength(width);
+        e.Handled = true;
+    }
+
+    private void OnSplitterPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        EndSplitterDrag(sender, e);
+    }
+
+    private void OnSplitterPointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        EndSplitterDrag(sender, e);
+    }
+
+    private void EndSplitterDrag(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_splitterDragging) return;
+        _splitterDragging = false;
+        if (sender is UIElement element) element.ReleasePointerCapture(e.Pointer);
+        if (sender is Border splitter) splitter.Background = TransparentBrush;
+        SetCursor(LoadCursor(IntPtr.Zero, IdcArrow));
+        var width = SidebarColumn.ActualWidth;
+        if (width > 0)
+        {
+            AppSettings.Current.SidebarWidth = Math.Clamp(width, MinSidebarWidth, MaxSidebarWidth);
+            AppSettings.Save();
+        }
     }
 
     private void CloseArchive()
@@ -1703,7 +1896,8 @@ public sealed partial class MainWindow : Window
     {
         var s = AppSettings.Current;
         var before = (s.Theme, s.ShowGridLines, s.FullRowSelect,
-                      s.SingleClickOpen, s.EscToExit, s.RecentHistory, s.CheckUpdatesOnStartup);
+                      s.SingleClickOpen, s.EscToExit, s.RecentHistory, s.CheckUpdatesOnStartup,
+                      s.SidebarWidth);
 
         var general = new StackPanel { Spacing = 6 };
         var themeBox = new ComboBox { Header = "主题", Width = 220, SelectedIndex = s.Theme };
@@ -1736,6 +1930,18 @@ public sealed partial class MainWindow : Window
             s.FullRowSelect, v => { s.FullRowSelect = v; AppSettings.Save(); ApplyListOptions(); }));
         view.Children.Add(MakeSettingRow("单击打开项目", "单击条目即预览内容；关闭时沿用双击预览。",
             s.SingleClickOpen, v => { s.SingleClickOpen = v; AppSettings.Save(); ApplyListOptions(); }));
+        var resetSidebar = new Button
+        {
+            Content = "恢复侧栏默认宽度",
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        resetSidebar.Click += (_, _) =>
+        {
+            s.SidebarWidth = DefaultSidebarWidth;
+            AppSettings.Save();
+            ApplySidebarWidth();
+        };
+        view.Children.Add(resetSidebar);
 
         var advanced = new StackPanel { Spacing = 8 };
         advanced.Children.Add(new TextBlock { Text = "配置文件", FontSize = 14 });
@@ -1808,6 +2014,7 @@ public sealed partial class MainWindow : Window
             s.EscToExit = before.EscToExit;
             s.RecentHistory = before.RecentHistory;
             s.CheckUpdatesOnStartup = before.CheckUpdatesOnStartup;
+            s.SidebarWidth = before.SidebarWidth;
             ApplyAll();
             LoadRecentHistory();
         }
