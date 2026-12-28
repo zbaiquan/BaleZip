@@ -5,7 +5,7 @@
     xmlns:local="using:BaleZip"
     Title="BaleZip">
 
-    <Grid x:Name="RootGrid" MinWidth="860" MinHeight="560"
+    <Grid x:Name="RootGrid" MinWidth="940" MinHeight="520"
           AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />

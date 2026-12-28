@@ -95,31 +95,36 @@ public static class UpdateChecker
         }
     }
 
-    /// <summary>只清理「立即安装」后的自身下载缓存；用户选「稍后」时不写标记，安装包保留供手动运行。</summary>
+    /// <summary>只清理「立即安装」后的自身下载缓存；用户选「稍后」时不写标记，安装包保留供手动运行。
+    /// 一律直接永久删除（不进回收站），避免升级缓存/标记残留在回收站里显得奇怪。</summary>
     public static void CleanupAfterInstall()
     {
         foreach (var dir in CandidateUpdateDirectories())
+            CleanupAfterInstallIn(dir);
+    }
+
+    internal static void CleanupAfterInstallIn(string dir)
+    {
+        try
         {
-            try
+            if (!Directory.Exists(dir)) return;
+            var marker = Path.Combine(dir, InstallMarkerName);
+            if (!File.Exists(marker)) return;
+            foreach (var file in Directory.EnumerateFiles(dir))
             {
-                if (!Directory.Exists(dir)) continue;
-                var marker = Path.Combine(dir, InstallMarkerName);
-                if (!File.Exists(marker)) continue;
-                foreach (var file in Directory.EnumerateFiles(dir))
+                var name = Path.GetFileName(file);
+                if (name.Equals(InstallMarkerName, StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".part", StringComparison.OrdinalIgnoreCase)
+                    || (name.StartsWith("BaleZip-", StringComparison.OrdinalIgnoreCase)
+                        && name.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase)))
                 {
-                    var name = Path.GetFileName(file);
-                    if (name.Equals(InstallMarkerName, StringComparison.OrdinalIgnoreCase)
-                        || name.EndsWith(".part", StringComparison.OrdinalIgnoreCase)
-                        || (name.StartsWith("BaleZip-", StringComparison.OrdinalIgnoreCase)
-                            && name.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        try { File.Delete(file); } catch { }
-                    }
+                    // File.Delete 为直接删除，不经过 Shell / 回收站。
+                    try { File.Delete(file); } catch { }
                 }
-                try { if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch { }
             }
-            catch { }
+            try { if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch { }
         }
+        catch { }
     }
 
     private static string FormatVersion(Version? v) =>
@@ -336,6 +341,27 @@ public static class UpdateChecker
         const string plainSample = "{\"message\":\"Not Found\"}";
         lines.Add($"update rate-limit-body-detect: {IsRateLimitBody(rateLimitSample) && !IsRateLimitBody(plainSample)}");
         lines.Add($"update install-cleanup-marker: {InstallMarkerName == "BaleZip-installing.flag"}");
+        var cleanupDir = Path.Combine(Path.GetTempPath(), "BaleZip-cleanup-selftest-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(cleanupDir);
+            var marker = Path.Combine(cleanupDir, InstallMarkerName);
+            var setup = Path.Combine(cleanupDir, "BaleZip-9.9.9-Setup.exe");
+            var part = Path.Combine(cleanupDir, "BaleZip-9.9.9-Setup.exe.part");
+            var keep = Path.Combine(cleanupDir, "keep.txt");
+            File.WriteAllText(marker, "1.0.21");
+            File.WriteAllText(setup, "x");
+            File.WriteAllText(part, "x");
+            File.WriteAllText(keep, "keep");
+            CleanupAfterInstallIn(cleanupDir);
+            var directDelete = !File.Exists(marker) && !File.Exists(setup) && !File.Exists(part) && File.Exists(keep);
+            lines.Add($"update cleanup-direct-delete-no-recycle: {directDelete}");
+            if (!directDelete) throw new InvalidOperationException("Update cleanup direct-delete assertion failed");
+        }
+        finally
+        {
+            try { if (Directory.Exists(cleanupDir)) Directory.Delete(cleanupDir, true); } catch { }
+        }
         var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         var outsidePf = !AppSettings.IsUnder(UpdatesDirectory, pf) && !AppSettings.IsUnder(UpdatesDirectory, pf86);

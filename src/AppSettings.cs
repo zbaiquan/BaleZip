@@ -78,7 +78,7 @@ public sealed class AppSettings
             loaded.Theme = Math.Clamp(loaded.Theme, 0, 2);
             if (double.IsNaN(loaded.SidebarWidth) || double.IsInfinity(loaded.SidebarWidth) || loaded.SidebarWidth <= 0)
                 loaded.SidebarWidth = 202;
-            loaded.SidebarWidth = Math.Clamp(loaded.SidebarWidth, 150, 380);
+            loaded.SidebarWidth = Math.Clamp(loaded.SidebarWidth, 160, 320);
             loaded.RecentFiles = (loaded.RecentFiles ?? new List<string>())
                 .Where(p => !string.IsNullOrWhiteSpace(p))
                 .Distinct(StringComparer.OrdinalIgnoreCase)

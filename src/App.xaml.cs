@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using WinRT.Interop;
 
@@ -35,10 +36,16 @@ public partial class App : Application
         public uint dwFlags;
     }
 
+    // 程序级最小窗口尺寸（逻辑像素，对应整个窗口外框）；工具栏与内容区据此留出安全空间。
+    internal const int MinMainWindowWidth = 960;
+    internal const int MinMainWindowHeight = 560;
+    internal const int MinUninstallWindowWidth = 640;
+    internal const int MinUninstallWindowHeight = 520;
+
     /// <summary>
     /// 按显示器工作区计算初始窗口位置与物理像素尺寸。
     /// 大屏（含 4K 150%）保持原有的 (100, 80, 1900, 1200) 不变；
-    /// 仅当工作区不足以容纳时收敛，且不把窗口压得小于 XAML 的 MinWidth/MinHeight。
+    /// 仅当工作区不足以容纳时收敛，且不把窗口压得小于程序级最小尺寸。
     /// </summary>
     internal static (int X, int Y, int Width, int Height) ComputeWindowBounds(
         int workLeft, int workTop, int workRight, int workBottom, int dpi, bool isUninstall)
@@ -49,8 +56,8 @@ public partial class App : Application
         var desiredW = isUninstall ? 960 : 1900;
         var desiredH = isUninstall ? 760 : 1200;
         var scale = Math.Max(96, dpi) / 96.0;
-        var minW = (int)Math.Ceiling(860 * scale);
-        var minH = (int)Math.Ceiling(560 * scale);
+        var minW = (int)Math.Ceiling((isUninstall ? MinUninstallWindowWidth : MinMainWindowWidth) * scale);
+        var minH = (int)Math.Ceiling((isUninstall ? MinUninstallWindowHeight : MinMainWindowHeight) * scale);
         var maxW = Math.Max(1, workW - edge * 2);
         var maxH = Math.Max(1, workH - edge * 2);
         var w = Math.Clamp(Math.Min(desiredW, maxW), Math.Min(minW, maxW), maxW);
@@ -70,14 +77,15 @@ public partial class App : Application
             ("2k100", 2560, 1400, 96, true),
             ("1080p100", 1920, 1040, 96, false),
             ("1080p150", 1920, 1040, 144, false),
-            ("1366x768-125", 1366, 728, 120, false)
+            ("1366x768-125", 1366, 728, 120, false),
+            ("1024x700-100", 1024, 676, 96, false)
         };
         foreach (var c in cases)
         {
             var b = ComputeWindowBounds(0, 0, c.WorkW, c.WorkH, c.Dpi, false);
             var inside = b.X >= 0 && b.Y >= 0 && b.X + b.Width <= c.WorkW && b.Y + b.Height <= c.WorkH;
             var scale = c.Dpi / 96.0;
-            var minOk = b.Width >= 860 * scale - 1 && b.Height >= 560 * scale - 1;
+            var minOk = b.Width >= MinMainWindowWidth * scale - 1 && b.Height >= MinMainWindowHeight * scale - 1;
             var defaultOk = b.X == 100 && b.Y == 80 && b.Width == 1900 && b.Height == 1200;
             lines.Add($"  {c.Name}: inside={inside} min={minOk} default-kept={(c.Exact ? defaultOk.ToString() : "n/a")} [{b.X},{b.Y} {b.Width}x{b.Height}]");
             if (!inside || !minOk || (c.Exact && !defaultOk))
@@ -108,6 +116,7 @@ public partial class App : Application
             ? new UninstallWindow()
             : new MainWindow();
         _window.Activate();
+        ApplyWindowMinimum(_window, _window is UninstallWindow);
 
         // 标题栏与任务栏使用专属图标
         try
@@ -163,6 +172,22 @@ public partial class App : Application
                 if (target is not null) _ = main.OpenArchiveAsync(target);
             }
         }
+    }
+
+    /// <summary>给 Win32 顶层窗口设置真正的拖动下限，不依赖 Win11 系统默认最小值。</summary>
+    private static void ApplyWindowMinimum(Window window, bool isUninstall)
+    {
+        try
+        {
+            if (window.AppWindow.Presenter is not OverlappedPresenter presenter) return;
+            var hwnd = WindowNative.GetWindowHandle(window);
+            var scale = Math.Max(96, GetDpiForWindow(hwnd)) / 96.0;
+            presenter.PreferredMinimumWidth = (int)Math.Ceiling(
+                (isUninstall ? MinUninstallWindowWidth : MinMainWindowWidth) * scale);
+            presenter.PreferredMinimumHeight = (int)Math.Ceiling(
+                (isUninstall ? MinUninstallWindowHeight : MinMainWindowHeight) * scale);
+        }
+        catch { /* 呈现器不支持时退化为 XAML 布局下限 */ }
     }
 
     private static async Task RunSelfTestAsync()

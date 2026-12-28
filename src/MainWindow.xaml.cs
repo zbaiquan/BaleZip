@@ -32,8 +32,8 @@ public sealed partial class MainWindow : Window
     private UISettings? _uiSettings;
     private DateTime _lastItemClick;
     private const double DefaultSidebarWidth = 202;
-    private const double MinSidebarWidth = 150;
-    private const double MaxSidebarWidth = 380;
+    private const double MinSidebarWidth = 160;
+    private const double MaxSidebarWidth = 320;
     private const int IdcSizeWe = 13;
     private const int IdcArrow = 32512;
 
