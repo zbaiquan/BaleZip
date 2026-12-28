@@ -212,24 +212,36 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = '${{ steps.ver.outputs.tag }}'
           $version = '${{ steps.ver.outputs.version }}'
-          $remote = @(git ls-remote --tags --refs origin 'v*')
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot list remote tags' }
-          $tags = @($remote | ForEach-Object { (($_ -split '\s+')[1] -replace '^refs/tags/', '') } |
-            Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
-            ForEach-Object { [pscustomobject]@{ Tag = $_; Ver = [version]$_.TrimStart('v') } } |
-            Sort-Object Ver -Descending)
-          $prev = @($tags | Where-Object { $_.Ver -lt [version]$version } | Select-Object -First 1)
           $lines = New-Object 'System.Collections.Generic.List[string]'
-          if ($prev.Count -gt 0) {
-            $prevTag = $prev[0].Tag
-            $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/compare/$prevTag...$tag"
-            $resp = Invoke-RestMethod -Uri $uri -Headers @{
-              Authorization = "Bearer $env:GH_TOKEN"
-              Accept = 'application/vnd.github+json'
-              'X-GitHub-Api-Version' = '2022-11-28'
-            } -UserAgent 'BaleZip release workflow'
-            foreach ($c in @($resp.commits)) {
-              $subject = (($c.commit.message -split "`r?`n")[0]).Trim()
+          $prevTag = ''
+          try {
+            $remote = @(git ls-remote --tags --refs origin 'v*')
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot list remote tags' }
+            $tags = @($remote | ForEach-Object { (($_ -split '\s+')[1] -replace '^refs/tags/', '') } |
+              Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+              ForEach-Object { [pscustomobject]@{ Tag = $_; Ver = [version]$_.TrimStart('v') } } |
+              Sort-Object Ver -Descending)
+            $prev = @($tags | Where-Object { $_.Ver -lt [version]$version } | Select-Object -First 1)
+            if ($prev.Count -gt 0) { $prevTag = $prev[0].Tag }
+          } catch {
+            Write-Output "::warning::Cannot determine previous tag: $($_.Exception.Message)"
+          }
+          if ($prevTag) {
+            $subjects = @()
+            try {
+              $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/compare/$prevTag...$tag"
+              $resp = Invoke-RestMethod -Uri $uri -Headers @{
+                Authorization = "Bearer $env:GH_TOKEN"
+                Accept = 'application/vnd.github+json'
+                'X-GitHub-Api-Version' = '2022-11-28'
+              } -UserAgent 'BaleZip release workflow'
+              foreach ($c in @($resp.commits)) { $subjects += [string]$c.commit.message }
+            } catch {
+              Write-Output "::warning::Compare API failed, trying local git log: $($_.Exception.Message)"
+              $subjects = @(git log --format=%B "$prevTag..HEAD")
+            }
+            foreach ($raw in $subjects) {
+              $subject = (($raw -split "`r?`n")[0]).Trim()
               if ([string]::IsNullOrWhiteSpace($subject) -or $subject -match '^Merge ') { continue }
               if ($subject -match '^(feat|fix|docs|chore|refactor|test|build|ci)(\([^)]*\))?:\s*(.+)$') {
                 $subject = $Matches[3].Trim()
@@ -239,7 +251,9 @@ jobs:
           }
           if ($lines.Count -eq 0) { $lines.Add('- 本次版本无功能变更。') }
           $delim = 'BALEZIP_NOTES_' + [guid]::NewGuid().ToString('N')
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "$delim<<`n$($lines -join "`n")`n$delim" -Encoding utf8
+          $text = "`n$delim<<`n$($lines -join "`n")`n$delim`n"
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, $text, (New-Object System.Text.UTF8Encoding($false)))
+          Write-Output "Release notes generated ($($lines.Count) items) for $prevTag..$tag."
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
