@@ -90,10 +90,10 @@ jobs:
             $_.Name -like 'Microsoft.Windows.Workloads*' -or
             $_.Name -like 'Microsoft.Windows.Private.Workloads*'
           } | Remove-Item -Force
-          foreach ($doc in @('LICENSE-7zip.txt', 'LICENSE-SevenZipSharp.txt', 'THIRD-PARTY-NOTICES.md')) {
+          foreach ($doc in @('LICENSE', 'LICENSE-7zip.txt', 'LICENSE-SevenZipSharp.txt', 'THIRD-PARTY-NOTICES.md')) {
             Copy-Item $doc 'publish\' -Force
           }
-          foreach ($required in @('App.xbf', 'MainWindow.xbf', 'UninstallWindow.xbf', 'BaleZip.pri', 'BaleZip.exe', 'SevenZipSharp.dll', 'coreclr.dll', 'hostfxr.dll', 'Microsoft.ui.xaml.dll', 'tools\7z.dll', 'Assets\BaleZip.ico', 'BaleZipShell.dll', 'LICENSE-7zip.txt', 'THIRD-PARTY-NOTICES.md')) {
+          foreach ($required in @('App.xbf', 'MainWindow.xbf', 'UninstallWindow.xbf', 'BaleZip.pri', 'BaleZip.exe', 'SevenZipSharp.dll', 'coreclr.dll', 'hostfxr.dll', 'Microsoft.ui.xaml.dll', 'tools\7z.dll', 'Assets\BaleZip.ico', 'BaleZipShell.dll', 'LICENSE', 'LICENSE-7zip.txt', 'THIRD-PARTY-NOTICES.md')) {
             if (-not (Test-Path (Join-Path 'publish' $required))) { throw "Missing required artifact: $required" }
           }
           if (Test-Path 'publish\7z.exe') { throw '7z.exe must not be shipped anymore' }
@@ -191,7 +191,11 @@ jobs:
           }
           if ($code -match 'CloseApplications=yes') { throw 'Installer must not let Restart Manager terminate explorer' }
           if (Test-Path 'publish\启动说明.txt') { throw 'Portable-only marker must not be shipped in the installer payload' }
-          Write-Output 'Installer declarations OK: 8 associations, no UserChoice writes, shell-safe replacement.'
+          $notice = Get-Content 'THIRD-PARTY-NOTICES.md' -Raw
+          foreach ($needle in @('Written Offer', '7z2606-src.tar.xz', 'b74534452604ed6e0c64c7e1d3021208460bc8bb')) {
+            if (-not $notice.Contains($needle)) { throw "Missing LGPL source offer disclosure: $needle" }
+          }
+          Write-Output 'Installer declarations OK: 8 associations, no UserChoice writes, shell-safe replacement, LGPL source offer disclosed.'
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DMyAppVersion=${{ steps.ver.outputs.version }} "packaging\BaleZip.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $setup = "dist\BaleZip-${{ steps.ver.outputs.version }}-Setup.exe"
@@ -272,7 +276,8 @@ jobs:
             再引导进入安装向导，安装前会主动退出自身；启动检查默认关闭，不会后台常驻或自动下载。
             安装器不会自动结束资源管理器：若 shell 扩展正被占用，会在下次重启时完成替换，桌面不会中断。
 
-            第三方许可见 `LICENSE-7zip.txt`、`LICENSE-SevenZipSharp.txt`、`THIRD-PARTY-NOTICES.md`。
+            许可：本项目采用 MIT（见 `LICENSE`）；第三方许可全文与 LGPL 源码提供声明见
+            `LICENSE-7zip.txt`、`LICENSE-SevenZipSharp.txt`、`THIRD-PARTY-NOTICES.md`。
             便携包内 `启动说明.txt` 有简短用法；安装版开始菜单与桌面图标直达主程序。
           files: |
             dist/BaleZip-${{ steps.ver.outputs.version }}-Setup.exe

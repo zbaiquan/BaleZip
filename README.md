@@ -59,7 +59,9 @@ BaleZip/
 ├── assets/                   logo 原图与透明图标
 ├── Install-BaleZip.ps1       本地开发版安装（可选用户级 / 所有用户级）
 ├── Uninstall-BaleZip.ps1     对应卸载
-└── LICENSE-7zip.txt / LICENSE-SevenZipSharp.txt / THIRD-PARTY-NOTICES.md
+├── LICENSE                    本项目许可（MIT，仅覆盖自有代码与文档）
+├── LICENSE-7zip.txt / LICENSE-SevenZipSharp.txt
+└── THIRD-PARTY-NOTICES.md     第三方许可与 LGPL 源码提供声明
 ```
 
 ## 构建与发布
@@ -70,8 +72,9 @@ BaleZip/
 
 ## 许可证
 
-界面与交互代码为本仓库自有；压缩内核依赖 LGPL 组件，全文与声明见
-`LICENSE-7zip.txt`、`LICENSE-SevenZipSharp.txt`、`THIRD-PARTY-NOTICES.md`。
-`tools\7z.dll` 为未修改的官方二进制，动态加载、允许按 LGPL 条款替换。
+界面与交互代码为本仓库自有，采用 MIT 许可（见 `LICENSE`）；压缩内核依赖 LGPL 组件，
+许可证全文见 `LICENSE-7zip.txt`、`LICENSE-SevenZipSharp.txt`，对应源码获取地址与
+书面报价声明见 `THIRD-PARTY-NOTICES.md`。`tools\7z.dll` 为未修改的官方二进制，
+动态加载、允许按 LGPL 条款替换。
 
 仓库：<https://github.com/zbaiquan/BaleZip>
