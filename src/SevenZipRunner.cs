@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using SevenZip;
@@ -12,7 +13,8 @@ public sealed record ArchiveEntry(
     string Attributes,
     string Crc,
     bool Encrypted,
-    bool IsFolder)
+    bool IsFolder,
+    string Method = "")
 {
     public string SizeText => SevenZipRunner.FormatSize(Size);
     public string PackedText => SevenZipRunner.FormatSize(PackedSize);
@@ -78,7 +80,8 @@ public static class SevenZipRunner
             try
             {
                 using var ex = new SevenZipExtractor(archivePath, password ?? string.Empty);
-                var entries = ex.ArchiveFileData.Select(ToEntry).ToList();
+                var packedSizes = TryReadZipPackedSizes(archivePath);
+                var entries = ex.ArchiveFileData.Select(fi => ToEntry(fi, packedSizes)).ToList();
                 return new CommandResult(true, 0, string.Empty, string.Empty, null)
                 {
                     Entries = entries,
@@ -213,15 +216,91 @@ public static class SevenZipRunner
         dict[name] = file;
     }
 
-    private static ArchiveEntry ToEntry(ArchiveFileInfo fi) => new(
-        fi.FileName,
-        fi.Size > long.MaxValue ? long.MaxValue : (long)fi.Size,
-        0,
-        fi.LastWriteTime == default ? string.Empty : fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-        string.Empty,
-        fi.Crc == 0 ? string.Empty : fi.Crc.ToString("X8", CultureInfo.InvariantCulture),
-        fi.Encrypted,
-        fi.IsDirectory);
+    private static ArchiveEntry ToEntry(ArchiveFileInfo fi, Dictionary<string, long> packedSizes)
+    {
+        var path = fi.FileName.Replace('\\', '/').TrimStart('/');
+        packedSizes.TryGetValue(path, out var packed);
+        return new ArchiveEntry(
+            fi.FileName,
+            fi.Size > long.MaxValue ? long.MaxValue : (long)fi.Size,
+            packed,
+            fi.LastWriteTime == default ? string.Empty : fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            FormatAttributes(fi.Attributes, fi.IsDirectory),
+            fi.Crc == 0 ? string.Empty : fi.Crc.ToString("X8", CultureInfo.InvariantCulture),
+            fi.Encrypted,
+            fi.IsDirectory,
+            string.IsNullOrWhiteSpace(fi.Method) ? string.Empty : fi.Method.Trim());
+    }
+
+    private static string FormatAttributes(uint attr, bool isDirectory)
+    {
+        var sb = new StringBuilder();
+        if (isDirectory || (attr & 0x10) != 0) sb.Append('D');
+        if ((attr & 0x01) != 0) sb.Append('R');
+        if ((attr & 0x02) != 0) sb.Append('H');
+        if ((attr & 0x04) != 0) sb.Append('S');
+        if ((attr & 0x20) != 0) sb.Append('A');
+        var rest = attr & ~0x37u;
+        if (rest != 0) sb.Append('+');
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// SevenZipSharp 的 ArchiveFileInfo 不暴露每条目压缩后大小；对标准 ZIP 只读解析中央目录补齐，
+    /// ZIP64 / 多卷 / 非 ZIP 格式返回空表，列显示为「—」，不修改源文件。
+    /// </summary>
+    private static Dictionary<string, long> TryReadZipPackedSizes(string archivePath)
+    {
+        var map = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (!archivePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) return map;
+            using var fs = File.OpenRead(archivePath);
+            var len = fs.Length;
+            if (len < 22) return map;
+            var tailLen = (int)Math.Min(len, 65557);
+            var tail = new byte[tailLen];
+            fs.Seek(len - tailLen, SeekOrigin.Begin);
+            fs.ReadExactly(tail);
+            var eocd = -1;
+            for (var i = tail.Length - 22; i >= 0; i--)
+            {
+                if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06)
+                {
+                    eocd = i;
+                    break;
+                }
+            }
+            if (eocd < 0) return map;
+            var total = BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(eocd + 10));
+            var cdSize = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(eocd + 12));
+            var cdOffset = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(eocd + 16));
+            if (total == 0xFFFF || cdSize == 0xFFFFFFFF || cdOffset == 0xFFFFFFFF) return map;
+            if ((long)cdOffset + cdSize > len) return map;
+            fs.Seek(cdOffset, SeekOrigin.Begin);
+            var cd = new byte[cdSize];
+            fs.ReadExactly(cd);
+            var pos = 0;
+            for (var n = 0; n < total; n++)
+            {
+                if (pos + 46 > cd.Length || BinaryPrimitives.ReadUInt32LittleEndian(cd.AsSpan(pos)) != 0x02014B50) break;
+                var packed = BinaryPrimitives.ReadUInt32LittleEndian(cd.AsSpan(pos + 20));
+                var nameLen = BinaryPrimitives.ReadUInt16LittleEndian(cd.AsSpan(pos + 28));
+                var extraLen = BinaryPrimitives.ReadUInt16LittleEndian(cd.AsSpan(pos + 30));
+                var commentLen = BinaryPrimitives.ReadUInt16LittleEndian(cd.AsSpan(pos + 32));
+                var next = pos + 46 + nameLen + extraLen + commentLen;
+                if (next > cd.Length) break;
+                var name = Encoding.UTF8.GetString(cd, pos + 46, nameLen).Replace('\\', '/').TrimStart('/');
+                if (packed != 0xFFFFFFFF && packed > 0 && name.Length > 0) map[name] = packed;
+                pos = next;
+            }
+        }
+        catch
+        {
+            // 非标准 ZIP / 加密中央目录 / 读取失败：该列保持「—」，不影响列包与解压。
+        }
+        return map;
+    }
 
     private static CompressionLevel MapLevel(int level) => level switch
     {

@@ -19,6 +19,21 @@ public sealed class AppSettings
     public double SidebarWidth { get; set; } = 202;
     public List<string> RecentFiles { get; set; } = new();
 
+    /// <summary>文件列表可见列；名称列固定显示，这里只保存 7 个可勾选项。空列表表示全部隐藏。</summary>
+    public List<string> VisibleColumns { get; set; } = new(DefaultColumns);
+
+    public static readonly string[] KnownColumns =
+        { "Size", "Packed", "Date", "Crc", "Type", "Attributes", "Method" };
+    public static readonly string[] DefaultColumns = { "Size", "Packed", "Date", "Crc" };
+
+    /// <summary>按固定列顺序过滤无效值并去重；null 视为默认列。</summary>
+    public static IReadOnlyList<string> NormalizeColumns(IEnumerable<string>? columns)
+    {
+        if (columns is null) return DefaultColumns;
+        var set = new HashSet<string>(columns, StringComparer.Ordinal);
+        return KnownColumns.Where(set.Contains).ToArray();
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public static AppSettings Current { get; private set; } = new();
@@ -84,6 +99,7 @@ public sealed class AppSettings
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Take(12)
                 .ToList();
+            loaded.VisibleColumns = NormalizeColumns(loaded.VisibleColumns).ToList();
             Current = loaded;
         }
         catch
@@ -123,7 +139,8 @@ public sealed class AppSettings
                 RecentHistory = false,
                 CheckUpdatesOnStartup = true,
                 SidebarWidth = 268,
-                RecentFiles = new List<string> { @"C:\tmp\sample.zip" }
+                RecentFiles = new List<string> { @"C:\tmp\sample.zip" },
+                VisibleColumns = new List<string> { "Size", "Crc", "Type" }
             };
             File.WriteAllText(path, JsonSerializer.Serialize(sample, JsonOptions));
             var back = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), JsonOptions);
@@ -139,7 +156,11 @@ public sealed class AppSettings
                 lines.Add($"  check-updates-on-startup: {back.CheckUpdatesOnStartup}");
                 lines.Add($"  sidebar-width: {back.SidebarWidth == 268}");
                 lines.Add($"  recent-files: {back.RecentFiles.Count == 1}");
+                lines.Add($"  visible-columns: {back.VisibleColumns.SequenceEqual(new[] { "Size", "Crc", "Type" })}");
             }
+            lines.Add($"settings columns-normalize: {NormalizeColumns(new[] { "Crc", "bogus", "Size", "Crc" }).SequenceEqual(new[] { "Size", "Crc" })}");
+            lines.Add($"settings columns-empty-allowed: {NormalizeColumns(Array.Empty<string>()).Count == 0}");
+            lines.Add($"settings columns-default: {NormalizeColumns(null).SequenceEqual(DefaultColumns)}");
             lines.Add("settings no-registry/no-network: true");
             lines.Add($"settings updates-default-off: {!new AppSettings().CheckUpdatesOnStartup}");
             var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);

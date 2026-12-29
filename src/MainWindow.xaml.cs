@@ -47,6 +47,9 @@ public sealed partial class MainWindow : Window
     private DateTime _suppressedRecentUntil;
 
     private static readonly string[] ArchiveExtensions = FileAssociations.SupportedExtensions;
+    private static readonly string[] ColumnLabels =
+        { "原始大小", "压缩后", "修改日期", "CRC", "文件类型", "文件属性", "压缩方式" };
+    private static readonly double[] ColumnWidths = { 96, 96, 126, 88, 72, 80, 100 };
 
     public MainWindow()
     {
@@ -1236,8 +1239,31 @@ public sealed partial class MainWindow : Window
     private void ApplyListOptions()
     {
         FileList.IsItemClickEnabled = AppSettings.Current.SingleClickOpen;
+        ApplyColumnVisibility(ListHeaderGrid);
         if (FileList.ItemsPanelRoot is Panel panel)
-            foreach (var item in panel.Children.OfType<ListViewItem>()) ApplyContainerStyle(item);
+            foreach (var item in panel.Children.OfType<ListViewItem>())
+            {
+                ApplyContainerStyle(item);
+                if (item.ContentTemplateRoot is Grid rowGrid) ApplyColumnVisibility(rowGrid);
+            }
+    }
+
+    private static void ApplyColumnVisibility(Grid grid)
+    {
+        var visible = new HashSet<string>(AppSettings.Current.VisibleColumns, StringComparer.Ordinal);
+        var minWidth = 150.0;
+        for (var i = 0; i < AppSettings.KnownColumns.Length; i++)
+        {
+            var on = visible.Contains(AppSettings.KnownColumns[i]);
+            var column = i + 1;
+            if (column >= grid.ColumnDefinitions.Count) break;
+            grid.ColumnDefinitions[column].Width = on ? new GridLength(ColumnWidths[i]) : new GridLength(0);
+            if (on) minWidth += ColumnWidths[i];
+            foreach (var child in grid.Children)
+                if (Grid.GetColumn(child) == column)
+                    child.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+        grid.MinWidth = minWidth;
     }
 
     private static void ApplyContainerStyle(ListViewItem item)
@@ -1250,7 +1276,11 @@ public sealed partial class MainWindow : Window
 
     private void OnFileContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs e)
     {
-        if (e.ItemContainer is ListViewItem item) ApplyContainerStyle(item);
+        if (e.ItemContainer is ListViewItem item)
+        {
+            ApplyContainerStyle(item);
+            if (item.ContentTemplateRoot is Grid rowGrid) ApplyColumnVisibility(rowGrid);
+        }
     }
 
     private void ApplyRecentVisibility()
@@ -1900,6 +1930,7 @@ public sealed partial class MainWindow : Window
         var before = (s.Theme, s.ShowGridLines, s.FullRowSelect,
                       s.SingleClickOpen, s.EscToExit, s.RecentHistory, s.CheckUpdatesOnStartup,
                       s.SidebarWidth);
+        var beforeColumns = s.VisibleColumns.ToList();
 
         var general = new StackPanel { Spacing = 6 };
         var themeBox = new ComboBox { Header = "主题", Width = 220, SelectedIndex = s.Theme };
@@ -1944,6 +1975,39 @@ public sealed partial class MainWindow : Window
             ApplySidebarWidth();
         };
         view.Children.Add(resetSidebar);
+
+        view.Children.Add(new TextBlock { Text = "列设置", FontSize = 14, Margin = new Thickness(0, 10, 0, 0) });
+        view.Children.Add(new TextBlock
+        {
+            Text = "勾选文件列表中显示的额外列；「名称」列始终显示，设置随程序重启保留。",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+        var columnPanel = new Grid { ColumnSpacing = 16, RowSpacing = 4 };
+        for (var c = 0; c < 2; c++) columnPanel.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var r = 0; r < 4; r++) columnPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var visibleSet = new HashSet<string>(s.VisibleColumns, StringComparer.Ordinal);
+        for (var i = 0; i < AppSettings.KnownColumns.Length; i++)
+        {
+            var key = AppSettings.KnownColumns[i];
+            var cb = new CheckBox { Content = ColumnLabels[i], IsChecked = visibleSet.Contains(key) };
+            void Toggle(bool on)
+            {
+                var list = s.VisibleColumns.ToList();
+                if (on && !list.Contains(key)) list.Add(key);
+                if (!on) list.Remove(key);
+                s.VisibleColumns = AppSettings.NormalizeColumns(list).ToList();
+                AppSettings.Save();
+                ApplyListOptions();
+            }
+            cb.Checked += (_, _) => Toggle(true);
+            cb.Unchecked += (_, _) => Toggle(false);
+            Grid.SetColumn(cb, i / 4);
+            Grid.SetRow(cb, i % 4);
+            columnPanel.Children.Add(cb);
+        }
+        view.Children.Add(columnPanel);
 
         var advanced = new StackPanel { Spacing = 8 };
         advanced.Children.Add(new TextBlock { Text = "配置文件", FontSize = 14 });
@@ -2017,6 +2081,7 @@ public sealed partial class MainWindow : Window
             s.RecentHistory = before.RecentHistory;
             s.CheckUpdatesOnStartup = before.CheckUpdatesOnStartup;
             s.SidebarWidth = before.SidebarWidth;
+            s.VisibleColumns = beforeColumns;
             ApplyAll();
             LoadRecentHistory();
         }
@@ -2110,7 +2175,9 @@ public sealed class ArchiveFileItem
         CrcText = entry.Crc.Length > 8 ? entry.Crc[..8] : entry.Crc;
         LockGlyph = entry.Encrypted ? "\uE72E" : "";
         IconGlyph = entry.IsFolder ? "\uE8B7" : Classify(Name) == "图片" ? "\uE8B3" : "\uE8A5";
-        TypeText = Classify(Name);
+        TypeText = entry.IsFolder ? "文件夹" : Classify(Name);
+        AttributesText = string.IsNullOrEmpty(entry.Attributes) ? "—" : entry.Attributes;
+        MethodText = string.IsNullOrEmpty(entry.Method) ? "—" : entry.Method;
     }
 
     private static string Classify(string name)
@@ -2131,4 +2198,6 @@ public sealed class ArchiveFileItem
     public string LockGlyph { get; }
     public string IconGlyph { get; }
     public string TypeText { get; }
+    public string AttributesText { get; }
+    public string MethodText { get; }
 }
