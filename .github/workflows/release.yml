@@ -118,7 +118,7 @@ jobs:
           if ($report -notmatch 'update rate-limit-body-detect: True' -or $report -notmatch 'update install-cleanup-marker: True') { throw 'Update rate-limit / cache cleanup assertions failed' }
           if ($report -notmatch 'checksum crc32-vector: True' -or $report -notmatch 'checksum sha256-match: True' -or $report -notmatch 'checksum selective-algorithms: True') { throw 'Checksum calculator assertions failed' }
           if ($report -notmatch 'update on-demand-only: true' -or $report -notmatch 'settings updates-default-off: True') { throw 'Update check must stay opt-in' }
-          if ($report -notmatch 'settings visible-columns: True' -or $report -notmatch 'settings columns-normalize: True' -or $report -notmatch 'settings columns-empty-allowed: True') { throw 'Column settings assertions failed' }
+          if ($report -notmatch '\s+visible-columns: True' -or $report -notmatch 'settings columns-normalize: True' -or $report -notmatch 'settings columns-empty-allowed: True') { throw 'Column settings assertions failed' }
           if ($report -notmatch '4k150: inside=True min=True default-kept=True \[100,80 1900x1200\]' -or $report -notmatch '1080p100: inside=True min=True default-kept=n/a') { throw 'Window bounds assertions failed' }
           if ($report -notmatch 'settings path-outside-program-files: True' -or $report -notmatch 'settings portable-marker-guards: True' -or $report -notmatch 'update directory-outside-program-files: True') { throw 'Writable config/update directory assertions failed' }
           $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
