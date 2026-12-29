@@ -1,5 +1,4 @@
 using System.Text;
-using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -73,8 +72,6 @@ public sealed partial class ChecksumWindow : Window
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        foreach (var splitter in TableHeader.Children.OfType<Border>())
-            splitter.ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
         ApplyColumns();
         if (!string.IsNullOrEmpty(initialPath) && File.Exists(initialPath))
             AddPaths(new[] { initialPath });
@@ -144,8 +141,10 @@ public sealed partial class ChecksumWindow : Window
 
     private void OnSplitterReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragColumn >= 0 && sender is FrameworkElement fe && fe.HasPointerCapture(e.Pointer.PointerId))
-            fe.ReleasePointerCapture(e.Pointer.PointerId);
+        if (_dragColumn >= 0 && sender is FrameworkElement fe)
+        {
+            try { fe.ReleasePointerCapture(e.Pointer); } catch { }
+        }
         _dragColumn = -1;
         _dragStartX = null;
         _dragStartWidths = null;
@@ -228,9 +227,9 @@ public sealed partial class ChecksumWindow : Window
                     {
                         Style = (Style)Root.Resources["HashCellButton"],
                         Content = cells[c],
-                        Tag = AlgorithmNames[c - 1],
-                        ToolTipService.ToolTip = $"点击复制 {AlgorithmNames[c - 1]} 值"
+                        Tag = AlgorithmNames[c - 1]
                     };
+                    ToolTipService.SetToolTip(btn, $"点击复制 {AlgorithmNames[c - 1]} 值");
                     btn.Click += OnValueCopyClick;
                     Grid.SetColumn(btn, c);
                     grid.Children.Add(btn);
