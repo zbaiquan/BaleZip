@@ -226,7 +226,7 @@ public sealed partial class ChecksumWindow : Window
                 {
                     var btn = new Button
                     {
-                        Style = (Style)Application.Current.Resources["HashCellButton"],
+                        Style = (Style)Root.Resources["HashCellButton"],
                         Content = cells[c],
                         Tag = AlgorithmNames[c - 1],
                         ToolTipService.ToolTip = $"点击复制 {AlgorithmNames[c - 1]} 值"
