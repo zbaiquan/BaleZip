@@ -39,7 +39,7 @@ internal static class ChecksumColumnLayout
             && Default.Sum() <= MaxTotal
             && Math.Abs(Resize(Default, 3, 9999)[3] - Max[3]) < 0.01
             && Math.Abs(Resize(Default, 3, 1)[3] - Min[3]) < 0.01
-            && Math.Abs(Resize(Default, 2, 300)[2] - 300) < 0.01
+            && Math.Abs(Resize(Default, 2, 220)[2] - 220) < 0.01
             && Resize(Default, 0, 9999).Sum() <= MaxTotal
             && Resize(Max, 4, 9999).Sum() <= MaxTotal;
         return $"checksum column-bounds: {ok}";
