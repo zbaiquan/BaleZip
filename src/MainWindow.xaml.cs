@@ -1259,7 +1259,7 @@ public sealed partial class MainWindow : Window
             if (column >= grid.ColumnDefinitions.Count) break;
             grid.ColumnDefinitions[column].Width = on ? new GridLength(ColumnWidths[i]) : new GridLength(0);
             if (on) minWidth += ColumnWidths[i];
-            foreach (var child in grid.Children)
+            foreach (var child in grid.Children.OfType<FrameworkElement>())
                 if (Grid.GetColumn(child) == column)
                     child.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
