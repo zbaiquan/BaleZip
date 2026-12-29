@@ -81,7 +81,7 @@ public static class ChecksumCalculator
             uint crc = 0xFFFFFFFFu;
             var buffer = new byte[81920];
             int n;
-            while ((n = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
+            while ((n = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
             {
                 var span = buffer.AsSpan(0, n);
                 if (algorithms.Crc32) crc = UpdateCrc32(crc, span);
@@ -102,7 +102,7 @@ public static class ChecksumCalculator
     }
 
     /// <summary>纯逻辑自检：CRC32 标准向量、.NET 哈希一致性与勾选生效，全程不联网。</summary>
-    public static string SelfTest()
+    public static async Task<string> SelfTestAsync()
     {
         var lines = new List<string>();
         var data = Encoding.ASCII.GetBytes("123456789");
@@ -112,15 +112,15 @@ public static class ChecksumCalculator
         try
         {
             File.WriteAllBytes(tmp, data);
-            var all = ComputeFileAsync(tmp, new ChecksumAlgorithms()).GetAwaiter().GetResult();
+            var all = await ComputeFileAsync(tmp, new ChecksumAlgorithms());
             lines.Add($"checksum crc32-file: {all.Crc32 == "cbf43926"}");
             lines.Add($"checksum sha256-match: {all.Sha256 == Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()}");
             lines.Add($"checksum sha1-length: {all.Sha1.Length == 40}");
             lines.Add($"checksum md5-length: {all.Md5.Length == 32}");
-            var crcOnly = ComputeFileAsync(tmp, new ChecksumAlgorithms
+            var crcOnly = await ComputeFileAsync(tmp, new ChecksumAlgorithms
             {
                 Crc32 = true, Sha1 = false, Sha256 = false, Md5 = false
-            }).GetAwaiter().GetResult();
+            });
             lines.Add($"checksum selective-algorithms: {crcOnly.Crc32 == all.Crc32 && crcOnly.Sha1.Length == 0 && crcOnly.Sha256.Length == 0 && crcOnly.Md5.Length == 0}");
         }
         finally

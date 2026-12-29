@@ -198,7 +198,7 @@ public partial class App : Application
             report += Environment.NewLine + AppSettings.SelfTest();
             report += Environment.NewLine + FileAssociations.SelfTest();
             report += Environment.NewLine + UpdateChecker.SelfTest();
-            report += Environment.NewLine + ChecksumCalculator.SelfTest();
+            report += Environment.NewLine + await ChecksumCalculator.SelfTestAsync();
             report += Environment.NewLine + SelfTest();
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "BaleZip_selftest.txt"), report);
         }
