@@ -7,12 +7,10 @@
     <Grid x:Name="Root" MinWidth="860" MinHeight="520"
           AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
         <Grid.Resources>
-            <Style x:Key="HashCellButton" TargetType="Button">
+            <Style x:Key="HashCell" TargetType="Border">
                 <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Padding" Value="4,2,4,2" />
                 <Setter Property="HorizontalAlignment" Value="Stretch" />
-                <Setter Property="HorizontalContentAlignment" Value="Left" />
             </Style>
         </Grid.Resources>
         <Grid.RowDefinitions>
@@ -80,34 +78,55 @@
                         BorderThickness="0,0,0,1">
                     <Grid x:Name="TableHeader" Padding="12,0,12,0">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="260" />
+                            <ColumnDefinition Width="460" />
                             <ColumnDefinition Width="96" />
-                            <ColumnDefinition Width="180" />
-                            <ColumnDefinition Width="420" />
-                            <ColumnDefinition Width="156" />
+                            <ColumnDefinition Width="280" />
+                            <ColumnDefinition Width="440" />
+                            <ColumnDefinition Width="230" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="路径" FontSize="12" FontWeight="SemiBold" />
-                        <TextBlock x:Name="HeadCrc32" Grid.Column="1" Text="CRC32" FontSize="12" FontWeight="SemiBold" />
-                        <TextBlock x:Name="HeadSha1" Grid.Column="2" Text="SHA-1" FontSize="12" FontWeight="SemiBold" />
-                        <TextBlock x:Name="HeadSha256" Grid.Column="3" Text="SHA-256" FontSize="12" FontWeight="SemiBold" />
-                        <TextBlock x:Name="HeadMd5" Grid.Column="4" Text="MD5" FontSize="12" FontWeight="SemiBold" />
-                        <!-- 列宽拖动条：Tag 为列索引，范围由 ChecksumColumnLayout 约束 -->
-                        <Border Grid.Column="0" Tag="0" Width="8" HorizontalAlignment="Right"
-                                Background="Transparent" PointerPressed="OnSplitterPressed"
-                                PointerMoved="OnSplitterMoved" PointerReleased="OnSplitterReleased"
-                                PointerCanceled="OnSplitterReleased" />
-                        <Border Grid.Column="1" Tag="1" Width="8" HorizontalAlignment="Right"
-                                Background="Transparent" PointerPressed="OnSplitterPressed"
-                                PointerMoved="OnSplitterMoved" PointerReleased="OnSplitterReleased"
-                                PointerCanceled="OnSplitterReleased" />
-                        <Border Grid.Column="2" Tag="2" Width="8" HorizontalAlignment="Right"
-                                Background="Transparent" PointerPressed="OnSplitterPressed"
-                                PointerMoved="OnSplitterMoved" PointerReleased="OnSplitterReleased"
-                                PointerCanceled="OnSplitterReleased" />
-                        <Border Grid.Column="3" Tag="3" Width="8" HorizontalAlignment="Right"
-                                Background="Transparent" PointerPressed="OnSplitterPressed"
-                                PointerMoved="OnSplitterMoved" PointerReleased="OnSplitterReleased"
-                                PointerCanceled="OnSplitterReleased" />
+                        <TextBlock Grid.Column="0" Text="路径" FontSize="12" FontWeight="SemiBold"
+                                   Margin="0,0,10,0" />
+                        <TextBlock x:Name="HeadCrc32" Grid.Column="1" Text="CRC32" FontSize="12" FontWeight="SemiBold"
+                                   Margin="0,0,10,0" />
+                        <TextBlock x:Name="HeadSha1" Grid.Column="2" Text="SHA-1" FontSize="12" FontWeight="SemiBold"
+                                   Margin="0,0,10,0" />
+                        <TextBlock x:Name="HeadSha256" Grid.Column="3" Text="SHA-256" FontSize="12" FontWeight="SemiBold"
+                                   Margin="0,0,10,0" />
+                        <TextBlock x:Name="HeadMd5" Grid.Column="4" Text="MD5" FontSize="12" FontWeight="SemiBold"
+                                   Margin="0,0,10,0" />
+                        <!-- 列宽拖动条：Tag 为列索引，范围由 ChecksumColumnLayout 约束；带可见分隔线 -->
+                        <Border Grid.Column="0" Tag="0" Width="10" HorizontalAlignment="Right"
+                                Background="Transparent" ToolTipService.ToolTip="拖动调整列宽"
+                                PointerEntered="OnSplitterEntered" PointerExited="OnSplitterExited"
+                                PointerPressed="OnSplitterPressed" PointerMoved="OnSplitterMoved"
+                                PointerReleased="OnSplitterReleased" PointerCanceled="OnSplitterReleased">
+                            <Border Width="1" Height="16" HorizontalAlignment="Center"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        </Border>
+                        <Border Grid.Column="1" Tag="1" Width="10" HorizontalAlignment="Right"
+                                Background="Transparent" ToolTipService.ToolTip="拖动调整列宽"
+                                PointerEntered="OnSplitterEntered" PointerExited="OnSplitterExited"
+                                PointerPressed="OnSplitterPressed" PointerMoved="OnSplitterMoved"
+                                PointerReleased="OnSplitterReleased" PointerCanceled="OnSplitterReleased">
+                            <Border Width="1" Height="16" HorizontalAlignment="Center"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        </Border>
+                        <Border Grid.Column="2" Tag="2" Width="10" HorizontalAlignment="Right"
+                                Background="Transparent" ToolTipService.ToolTip="拖动调整列宽"
+                                PointerEntered="OnSplitterEntered" PointerExited="OnSplitterExited"
+                                PointerPressed="OnSplitterPressed" PointerMoved="OnSplitterMoved"
+                                PointerReleased="OnSplitterReleased" PointerCanceled="OnSplitterReleased">
+                            <Border Width="1" Height="16" HorizontalAlignment="Center"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        </Border>
+                        <Border Grid.Column="3" Tag="3" Width="10" HorizontalAlignment="Right"
+                                Background="Transparent" ToolTipService.ToolTip="拖动调整列宽"
+                                PointerEntered="OnSplitterEntered" PointerExited="OnSplitterExited"
+                                PointerPressed="OnSplitterPressed" PointerMoved="OnSplitterMoved"
+                                PointerReleased="OnSplitterReleased" PointerCanceled="OnSplitterReleased">
+                            <Border Width="1" Height="16" HorizontalAlignment="Center"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        </Border>
                     </Grid>
                 </Border>
                 <StackPanel x:Name="RowsPanel" />

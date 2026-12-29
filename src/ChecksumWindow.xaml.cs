@@ -16,10 +16,11 @@ namespace BaleZip;
 /// </summary>
 internal static class ChecksumColumnLayout
 {
-    internal static readonly double[] Min = { 160, 80, 150, 240, 130 };
-    internal static readonly double[] Max = { 600, 160, 260, 520, 240 };
-    internal static readonly double[] Default = { 260, 96, 180, 420, 156 };
-    internal const double MaxTotal = 1780;
+    // 默认宽度按实际内容排布：路径留足，CRC32 窄，SHA-1 / SHA-256 / MD5 完整显示不溢出
+    internal static readonly double[] Min = { 240, 80, 220, 340, 180 };
+    internal static readonly double[] Max = { 800, 150, 360, 620, 320 };
+    internal static readonly double[] Default = { 460, 96, 280, 440, 230 };
+    internal const double MaxTotal = 2400;
 
     internal static double[] Resize(double[] current, int index, double requested)
     {
@@ -39,7 +40,7 @@ internal static class ChecksumColumnLayout
             && Default.Sum() <= MaxTotal
             && Math.Abs(Resize(Default, 3, 9999)[3] - Max[3]) < 0.01
             && Math.Abs(Resize(Default, 3, 1)[3] - Min[3]) < 0.01
-            && Math.Abs(Resize(Default, 2, 220)[2] - 220) < 0.01
+            && Math.Abs(Resize(Default, 2, 300)[2] - 300) < 0.01
             && Resize(Default, 0, 9999).Sum() <= MaxTotal
             && Resize(Max, 4, 9999).Sum() <= MaxTotal;
         return $"checksum column-bounds: {ok}";
@@ -48,7 +49,7 @@ internal static class ChecksumColumnLayout
 
 /// <summary>
 /// 多算法文件校验和窗口：多选/拖入文件，单遍流式计算 CRC32 / SHA-1 / SHA-256 / MD5，
-/// 表格支持横向滚动与有界列宽拖动，单击哈希值即可复制，也可一键复制整表 TSV。
+/// 表格支持横向滚动与有界列宽拖动，双击哈希值即可复制，也可一键复制整表 TSV。
 /// 纯本地只读，不联网、不改动源文件。
 /// </summary>
 public sealed partial class ChecksumWindow : Window
@@ -117,14 +118,32 @@ public sealed partial class ChecksumWindow : Window
         TableContent.MinWidth = widths.Sum() + 24;
     }
 
+    private static void SetSplitterHighlight(object sender, bool active)
+    {
+        if (sender is not Border outer || outer.Child is not Border line) return;
+        var key = active ? "AccentFillColorDefaultBrush" : "DividerStrokeColorDefaultBrush";
+        if (Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush)
+            line.Background = brush;
+    }
+
+    private void OnSplitterEntered(object sender, PointerRoutedEventArgs e) =>
+        SetSplitterHighlight(sender, true);
+
+    private void OnSplitterExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (_dragColumn < 0) SetSplitterHighlight(sender, false);
+    }
+
     private void OnSplitterPressed(object sender, PointerRoutedEventArgs e)
     {
         if (sender is FrameworkElement fe && fe.Tag is int idx)
         {
             _dragColumn = idx;
-            _dragStartX = e.GetCurrentPoint(TableContent).Position.X;
+            // 以不随表格宽度变化的 Root 为坐标基准，避免拖动中布局变化导致坐标跳变
+            _dragStartX = e.GetCurrentPoint(Root).Position.X;
             _dragStartWidths = (double[])_widths.Clone();
             fe.CapturePointer(e.Pointer);
+            SetSplitterHighlight(fe, true);
             e.Handled = true;
         }
     }
@@ -132,7 +151,7 @@ public sealed partial class ChecksumWindow : Window
     private void OnSplitterMoved(object sender, PointerRoutedEventArgs e)
     {
         if (_dragColumn < 0 || _dragStartX is null || _dragStartWidths is null) return;
-        var x = e.GetCurrentPoint(TableContent).Position.X;
+        var x = e.GetCurrentPoint(Root).Position.X;
         _widths = ChecksumColumnLayout.Resize(
             _dragStartWidths, _dragColumn, _dragStartWidths[_dragColumn] + (x - _dragStartX.Value));
         ApplyColumns();
@@ -144,16 +163,17 @@ public sealed partial class ChecksumWindow : Window
         if (_dragColumn >= 0 && sender is FrameworkElement fe)
         {
             try { fe.ReleasePointerCapture(e.Pointer); } catch { }
+            SetSplitterHighlight(fe, false);
         }
         _dragColumn = -1;
         _dragStartX = null;
         _dragStartWidths = null;
     }
 
-    private async void OnValueCopyClick(object sender, RoutedEventArgs e)
+    private void OnValueDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (sender is not Button btn || btn.Tag is not string algorithm) return;
-        var value = (btn.Content as TextBlock)?.Text;
+        if (sender is not Border cell || cell.Tag is not string algorithm) return;
+        var value = (cell.Child as TextBlock)?.Text;
         if (string.IsNullOrEmpty(value) || value == "读取失败") return;
         try
         {
@@ -167,6 +187,7 @@ public sealed partial class ChecksumWindow : Window
         {
             StatusText.Text = "复制失败：" + ex.Message;
         }
+        e.Handled = true;
     }
 
     private void AddPaths(IEnumerable<string> paths)
@@ -199,7 +220,8 @@ public sealed partial class ChecksumWindow : Window
             Text = text,
             FontSize = 11,
             IsTextSelectionEnabled = !mono,
-            TextTrimming = mono ? TextTrimming.None : TextTrimming.CharacterEllipsis,
+            // 统一裁切，避免窄列时哈希值溢出到相邻列
+            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"]
         };
@@ -223,16 +245,17 @@ public sealed partial class ChecksumWindow : Window
                 }
                 else
                 {
-                    var btn = new Button
+                    var cell = new Border
                     {
-                        Style = (Style)Root.Resources["HashCellButton"],
-                        Content = cells[c],
-                        Tag = AlgorithmNames[c - 1]
+                        Style = (Style)Root.Resources["HashCell"],
+                        Child = cells[c],
+                        Tag = AlgorithmNames[c - 1],
+                        IsDoubleTapEnabled = true
                     };
-                    ToolTipService.SetToolTip(btn, $"点击复制 {AlgorithmNames[c - 1]} 值");
-                    btn.Click += OnValueCopyClick;
-                    Grid.SetColumn(btn, c);
-                    grid.Children.Add(btn);
+                    ToolTipService.SetToolTip(cell, $"双击复制 {AlgorithmNames[c - 1]} 值");
+                    cell.DoubleTapped += OnValueDoubleTapped;
+                    Grid.SetColumn(cell, c);
+                    grid.Children.Add(cell);
                 }
             }
             _rowCells[path] = cells;
@@ -299,7 +322,7 @@ public sealed partial class ChecksumWindow : Window
         if (run == _runId && !token.IsCancellationRequested)
         {
             Progress.Visibility = Visibility.Collapsed;
-            StatusText.Text = $"已完成 {done} / {snapshot.Count} 个文件（点击哈希值可复制）";
+            StatusText.Text = $"已完成 {done} / {snapshot.Count} 个文件（双击哈希值可复制）";
             AddButton.IsEnabled = true;
             ClearButton.IsEnabled = true;
             CopyButton.IsEnabled = true;
