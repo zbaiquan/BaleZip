@@ -93,7 +93,7 @@ jobs:
           foreach ($doc in @('LICENSE', 'LICENSE-7zip.txt', 'LICENSE-SevenZipSharp.txt', 'THIRD-PARTY-NOTICES.md')) {
             Copy-Item $doc 'publish\' -Force
           }
-          foreach ($required in @('App.xbf', 'MainWindow.xbf', 'UninstallWindow.xbf', 'BaleZip.pri', 'BaleZip.exe', 'SevenZipSharp.dll', 'coreclr.dll', 'hostfxr.dll', 'Microsoft.ui.xaml.dll', 'tools\7z.dll', 'Assets\BaleZip.ico', 'BaleZipShell.dll', 'LICENSE', 'LICENSE-7zip.txt', 'THIRD-PARTY-NOTICES.md')) {
+          foreach ($required in @('App.xbf', 'MainWindow.xbf', 'UninstallWindow.xbf', 'ChecksumWindow.xbf', 'BaleZip.pri', 'BaleZip.exe', 'SevenZipSharp.dll', 'coreclr.dll', 'hostfxr.dll', 'Microsoft.ui.xaml.dll', 'tools\7z.dll', 'Assets\BaleZip.ico', 'BaleZipShell.dll', 'LICENSE', 'LICENSE-7zip.txt', 'THIRD-PARTY-NOTICES.md')) {
             if (-not (Test-Path (Join-Path 'publish' $required))) { throw "Missing required artifact: $required" }
           }
           if (Test-Path 'publish\7z.exe') { throw '7z.exe must not be shipped anymore' }
