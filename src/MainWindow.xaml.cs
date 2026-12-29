@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
     private bool _busy;
     private int _progressGeneration;
     private (string Verb, IReadOnlyList<string> Paths)? _pendingShell;
+    private ChecksumWindow? _checksumWindow;
     private UISettings? _uiSettings;
     private DateTime _lastItemClick;
     private const double DefaultSidebarWidth = 202;
@@ -1538,14 +1539,15 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { await ShowErrorAsync("粘贴失败", ex.Message); }
     }
 
-    private async Task ShowChecksumAsync()
+    private void ShowChecksumAsync()
     {
-        if (_currentArchive is null)
+        // 多算法哈希表：打开时自动带上当前压缩包，也可添加/拖入任意文件计算 CRC32 / SHA-1 / SHA-256 / MD5。
+        if (_checksumWindow is null)
         {
-            await ShowInfoAsync("校验和信息", "请先打开压缩包。");
-            return;
+            _checksumWindow = new ChecksumWindow(_currentArchive);
+            _checksumWindow.Closed += (_, _) => _checksumWindow = null;
         }
-        await ShowArchiveInfoAsync(_currentArchive);
+        _checksumWindow.Activate();
     }
 
     private void ToggleGridLines()
@@ -1599,7 +1601,7 @@ public sealed partial class MainWindow : Window
     private void OnMenuGridLines(object sender, RoutedEventArgs e) => ToggleGridLines();
     private void OnMenuRecent(object sender, RoutedEventArgs e) => ToggleRecentHistory();
     private void OnMenuSettings(object sender, RoutedEventArgs e) => _ = ShowSettingsAsync();
-    private void OnMenuChecksum(object sender, RoutedEventArgs e) => _ = ShowChecksumAsync();
+    private void OnMenuChecksum(object sender, RoutedEventArgs e) => ShowChecksumAsync();
     private void OnMenuAbout(object sender, RoutedEventArgs e) => _ = ShowAboutAsync();
     private void OnMenuOpenInstallDir(object sender, RoutedEventArgs e) => OpenInstallDirectory();
     private void OnMenuCheckUpdate(object sender, RoutedEventArgs e) => _ = CheckForUpdatesAsync(userInitiated: true);

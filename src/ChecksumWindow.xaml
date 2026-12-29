@@ -1,0 +1,99 @@
+<Window
+    x:Class="BaleZip.ChecksumWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="校验和信息">
+
+    <Grid x:Name="Root" MinWidth="860" MinHeight="520"
+          AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="34" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题栏 -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,16,0"
+              Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE9D5;" FontSize="16"
+                          Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                <TextBlock Text="BaleZip" FontSize="13" FontWeight="SemiBold" />
+                <TextBlock Text="校验和信息" FontSize="11" Margin="8,0,0,0"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 操作栏 -->
+        <Grid Grid.Row="1" Padding="16,12,16,8">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="AddButton" Content="添加文件" Click="OnAddClick" />
+                <Button x:Name="ClearButton" Content="清空列表" Click="OnClearClick" />
+                <Button x:Name="CopyButton" Content="复制结果" Click="OnCopyClick" />
+                <Button x:Name="RecalcButton" Content="重新计算" Click="OnRecalcClick" />
+                <TextBlock x:Name="StatusText" Text="拖入文件，或点「添加文件」开始"
+                           FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 算法勾选 -->
+        <Grid Grid.Row="2" Padding="16,0,16,10">
+            <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
+                <TextBlock Text="校验算法" FontSize="12" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <CheckBox x:Name="Crc32Check" Content="CRC32" IsChecked="True"
+                          Checked="OnAlgorithmChanged" Unchecked="OnAlgorithmChanged" />
+                <CheckBox x:Name="Sha1Check" Content="SHA-1" IsChecked="True"
+                          Checked="OnAlgorithmChanged" Unchecked="OnAlgorithmChanged" />
+                <CheckBox x:Name="Sha256Check" Content="SHA-256" IsChecked="True"
+                          Checked="OnAlgorithmChanged" Unchecked="OnAlgorithmChanged" />
+                <CheckBox x:Name="Md5Check" Content="MD5" IsChecked="True"
+                          Checked="OnAlgorithmChanged" Unchecked="OnAlgorithmChanged" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 进度 -->
+        <ProgressBar x:Name="Progress" Grid.Row="3" Minimum="0" Maximum="100" Value="0"
+                     Margin="16,0,16,8" Visibility="Collapsed" />
+
+        <!-- 表头 -->
+        <Border Grid.Row="4" Padding="0,8,0,8" Margin="16,0,16,0"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1">
+            <Grid x:Name="TableHeader" Padding="12,0,12,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="ColCrc32" Width="112" />
+                    <ColumnDefinition x:Name="ColSha1" Width="184" />
+                    <ColumnDefinition x:Name="ColSha256" Width="248" />
+                    <ColumnDefinition x:Name="ColMd5" Width="148" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="路径" FontSize="12" FontWeight="SemiBold" />
+                <TextBlock x:Name="HeadCrc32" Grid.Column="1" Text="CRC32" FontSize="12" FontWeight="SemiBold" />
+                <TextBlock x:Name="HeadSha1" Grid.Column="2" Text="SHA-1" FontSize="12" FontWeight="SemiBold" />
+                <TextBlock x:Name="HeadSha256" Grid.Column="3" Text="SHA-256" FontSize="12" FontWeight="SemiBold" />
+                <TextBlock x:Name="HeadMd5" Grid.Column="4" Text="MD5" FontSize="12" FontWeight="SemiBold" />
+            </Grid>
+        </Border>
+
+        <!-- 结果行 -->
+        <ScrollViewer Grid.Row="5" Margin="16,0,16,0"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="RowsPanel" />
+        </ScrollViewer>
+
+        <!-- 底部说明 -->
+        <Grid Grid.Row="6" Padding="16,0,16,0"
+              Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <TextBlock Text="纯本地计算，只读取文件内容；不联网、不改动源文件"
+                       FontSize="11" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+        </Grid>
+    </Grid>
+</Window>
