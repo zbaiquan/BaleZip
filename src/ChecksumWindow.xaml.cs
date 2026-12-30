@@ -48,6 +48,30 @@ internal static class ChecksumColumnLayout
 }
 
 /// <summary>
+/// 右键「校验和信息」的分流规则：仅选中一个压缩包时保留旧的包信息 + CRC 完整性弹窗；
+/// 多选 / 普通文件 / 文件夹一律走多算法哈希表，避免误报「请选择压缩包文件」。
+/// </summary>
+internal static class ChecksumCommandRouter
+{
+    internal const string ArchiveInfo = "archive-info";
+    internal const string HashTable = "hash-table";
+
+    internal static string SelectMode(IReadOnlyList<string> paths, Func<string, bool> isArchive) =>
+        paths.Count == 1 && isArchive(paths[0]) ? ArchiveInfo : HashTable;
+
+    public static string SelfTest()
+    {
+        var isZip = (string p) => p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+        var ok = SelectMode(new[] { @"C:\a.zip" }, isZip) == ArchiveInfo
+              && SelectMode(new[] { @"C:\a.xlsx" }, isZip) == HashTable
+              && SelectMode(new[] { @"C:\a.zip", @"C:\b.xlsx" }, isZip) == HashTable
+              && SelectMode(new[] { @"C:\a.xlsx", @"C:\b.xlsx" }, isZip) == HashTable
+              && SelectMode(Array.Empty<string>(), isZip) == HashTable;
+        return $"checksum shell-route: {ok}";
+    }
+}
+
+/// <summary>
 /// 多算法文件校验和窗口：多选/拖入文件，单遍流式计算 CRC32 / SHA-1 / SHA-256 / MD5，
 /// 表格支持横向滚动与有界列宽拖动，双击哈希值即可复制，也可一键复制整表 TSV。
 /// 纯本地只读，不联网、不改动源文件。
@@ -67,15 +91,15 @@ public sealed partial class ChecksumWindow : Window
     private double[]? _dragStartWidths;
     private int _dragColumn = -1;
 
-    public ChecksumWindow(string? initialPath = null)
+    public ChecksumWindow(IEnumerable<string>? initialPaths = null)
     {
         InitializeComponent();
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         ApplyColumns();
-        if (!string.IsNullOrEmpty(initialPath) && File.Exists(initialPath))
-            AddPaths(new[] { initialPath });
+        if (initialPaths is not null)
+            AddPaths(initialPaths);
     }
 
     private void ReadAlgorithms()
@@ -190,19 +214,37 @@ public sealed partial class ChecksumWindow : Window
         e.Handled = true;
     }
 
-    private void AddPaths(IEnumerable<string> paths)
+    public void AddPaths(IEnumerable<string> paths)
     {
         var added = 0;
         foreach (var p in paths)
         {
             if (_paths.Count >= MaxFiles) break;
+            if (Directory.Exists(p))
+            {
+                // 右键选中文件夹时递归展开其中的文件；受 MaxFiles 约束，避免大目录卡界面
+                try
+                {
+                    foreach (var file in Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories))
+                    {
+                        if (_paths.Count >= MaxFiles) break;
+                        if (_paths.Any(x => string.Equals(x, file, StringComparison.OrdinalIgnoreCase))) continue;
+                        _paths.Add(file);
+                        added++;
+                    }
+                }
+                catch { /* 无权限子目录跳过 */ }
+                continue;
+            }
             if (!File.Exists(p)) continue;
             if (_paths.Any(x => string.Equals(x, p, StringComparison.OrdinalIgnoreCase))) continue;
             _paths.Add(p);
             added++;
         }
         if (added > 0) _ = RecomputeAsync();
-        else StatusText.Text = $"共 {_paths.Count} 个文件（无新增可计算文件）";
+        else StatusText.Text = _paths.Count >= MaxFiles
+            ? $"最多支持 {MaxFiles} 个文件"
+            : $"共 {_paths.Count} 个文件（无新增可计算文件）";
     }
 
     private Grid MakeRowGrid()

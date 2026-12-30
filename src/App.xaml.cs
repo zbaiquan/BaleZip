@@ -200,6 +200,7 @@ public partial class App : Application
             report += Environment.NewLine + UpdateChecker.SelfTest();
             report += Environment.NewLine + await ChecksumCalculator.SelfTestAsync();
             report += Environment.NewLine + ChecksumColumnLayout.SelfTest();
+            report += Environment.NewLine + ChecksumCommandRouter.SelfTest();
             report += Environment.NewLine + SelfTest();
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "BaleZip_selftest.txt"), report);
         }

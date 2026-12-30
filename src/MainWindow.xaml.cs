@@ -518,7 +518,7 @@ public sealed partial class MainWindow : Window
     /// --compress-zip / --compress-7z：全部选中项打成一个「所在文件夹名.zip / .7z」
     /// --compress-each：每个选中项各自打成一个「名字.zip」
     /// --new-archive：打开新建压缩包对话框并预填选中项
-    /// --checksum：显示压缩包的校验和信息
+    /// --checksum：单选压缩包显示包信息 + CRC 完整性；多选 / 普通文件 / 文件夹打开多算法哈希表
     /// </summary>
     public async Task RunShellCommandAsync(string verb, IReadOnlyList<string> paths)
     {
@@ -541,7 +541,14 @@ public sealed partial class MainWindow : Window
                 await CreateArchiveAsync(paths, SuggestArchiveName(paths));
                 break;
             case "--checksum":
-                if (paths.Count > 0) await ShowArchiveInfoAsync(paths[0]);
+                var mode = ChecksumCommandRouter.SelectMode(
+                    paths, p => File.Exists(p) && IsArchivePath(p));
+                if (mode == ChecksumCommandRouter.ArchiveInfo)
+                    await ShowArchiveInfoAsync(paths[0]);
+                else if (paths.Count > 0)
+                    ShowChecksumWindow(paths);
+                else
+                    await ShowInfoAsync("校验和信息", "没有选中文件。");
                 break;
         }
     }
@@ -1569,13 +1576,20 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { await ShowErrorAsync("粘贴失败", ex.Message); }
     }
 
-    private void ShowChecksumAsync()
+    private void ShowChecksumAsync() =>
+        ShowChecksumWindow(_currentArchive is null ? null : new[] { _currentArchive });
+
+    /// <summary>打开多算法哈希表；若已打开则把新选中的路径追加进去。</summary>
+    private void ShowChecksumWindow(IReadOnlyList<string>? paths = null)
     {
-        // 多算法哈希表：打开时自动带上当前压缩包，也可添加/拖入任意文件计算 CRC32 / SHA-1 / SHA-256 / MD5。
         if (_checksumWindow is null)
         {
-            _checksumWindow = new ChecksumWindow(_currentArchive);
+            _checksumWindow = new ChecksumWindow(paths);
             _checksumWindow.Closed += (_, _) => _checksumWindow = null;
+        }
+        else if (paths is { Count: > 0 })
+        {
+            _checksumWindow.AddPaths(paths);
         }
         _checksumWindow.Activate();
     }
