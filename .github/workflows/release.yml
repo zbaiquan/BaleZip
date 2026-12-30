@@ -119,6 +119,7 @@ jobs:
           if ($report -notmatch 'checksum crc32-vector: True' -or $report -notmatch 'checksum sha256-match: True' -or $report -notmatch 'checksum selective-algorithms: True') { throw 'Checksum calculator assertions failed' }
           if ($report -notmatch 'checksum column-bounds: True') { throw 'Checksum column bounds assertion failed' }
           if ($report -notmatch 'checksum shell-route: True') { throw 'Checksum shell routing assertion failed' }
+          if ($report -notmatch 'archive stem/route: True') { throw 'Archive stem naming assertion failed' }
           if ($report -notmatch 'update on-demand-only: true' -or $report -notmatch 'settings updates-default-off: True') { throw 'Update check must stay opt-in' }
           if ($report -notmatch '\s+visible-columns: True' -or $report -notmatch 'settings columns-normalize: True' -or $report -notmatch 'settings columns-empty-allowed: True') { throw 'Column settings assertions failed' }
           if ($report -notmatch 'settings exclude-patterns: True' -or $report -notmatch '\s+open-folder-after-extract: True' -or $report -notmatch '\s+default-compression-level: True') { throw 'Extract/compress settings assertions failed' }

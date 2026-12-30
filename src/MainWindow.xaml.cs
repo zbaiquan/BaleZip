@@ -561,7 +561,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// 右键菜单 / 命令行动词入口（常用快速操作），不弹文件选择器。
-    /// --compress-zip / --compress-7z：全部选中项打成一个「所在文件夹名.zip / .7z」
+    /// --compress-zip / --compress-7z：全部选中项打成一个包；单选取自身名字，多选取所在文件夹名
     /// --compress-each：每个选中项各自打成一个「名字.zip」
     /// --new-archive：打开新建压缩包对话框并预填选中项
     /// --checksum：单选压缩包显示包信息 + CRC 完整性；多选 / 普通文件 / 文件夹打开多算法哈希表
@@ -599,24 +599,47 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>按选中项自身推导包名：文件夹保留完整名字（含点号），文件去掉最后一个扩展名。</summary>
+    internal static string ArchiveNameFrom(string path, bool isDirectory)
+    {
+        var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var name = Path.GetFileName(trimmed);
+        // 点开头的隐藏文件（如 .gitignore）没有真正扩展名，保留全名；与 shell DLL 规则一致。
+        if (isDirectory || name.LastIndexOf('.') <= 0) return name;
+        return Path.GetFileNameWithoutExtension(name);
+    }
+
+    private static string ArchiveStemOf(string path)
+        => ArchiveNameFrom(path, Directory.Exists(path.TrimEnd(
+            Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+
+    internal static string SelfTest()
+    {
+        var ok = ArchiveNameFrom(@"C:\Desktop\idea-2025.3.3-win", true) == "idea-2025.3.3-win"
+              && ArchiveNameFrom(@"C:\Desktop\idea-2025.3.3-win", false) == "idea-2025.3"
+              && ArchiveNameFrom(@"C:\Desktop\report.tar.gz", false) == "report.tar"
+              && ArchiveNameFrom(@"C:\Desktop\.gitignore", false) == ".gitignore";
+        return $"archive stem/route: {ok}";
+    }
+
     private static string SuggestArchiveName(IReadOnlyList<string> inputs)
     {
         if (inputs.Count == 0) return "新建压缩包";
         var first = inputs[0];
-        // 多选时用「所在文件夹名」当包名（如 Desktop.zip），单选时用文件名。
+        // 多选时用「所在文件夹名」当包名（如 Desktop.zip），单选时用选中项自身名字。
         if (inputs.Count > 1)
         {
             var dir = Path.GetDirectoryName(Path.GetFullPath(first.TrimEnd(Path.DirectorySeparatorChar)));
             var folder = string.IsNullOrEmpty(dir) ? "" : new DirectoryInfo(dir).Name;
             return string.IsNullOrEmpty(folder) ? "新建压缩包" : folder;
         }
-        var name = Path.GetFileNameWithoutExtension(first.TrimEnd(Path.DirectorySeparatorChar));
+        var name = ArchiveStemOf(first);
         return string.IsNullOrEmpty(name)
             ? new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(first))!).Name
             : name;
     }
 
-    /// <summary>直接按规则生成压缩包：以所在文件夹名命名；每项独立时以各自名字命名。</summary>
+    /// <summary>直接按规则生成压缩包：单选取自身名字，多选取所在文件夹名；每项独立时以各自名字命名。</summary>
     private async Task QuickCompressAsync(IReadOnlyList<string> inputs, string format, bool each)
     {
         if (_busy || inputs.Count == 0) return;
@@ -627,14 +650,16 @@ public sealed partial class MainWindow : Window
             foreach (var p in inputs)
             {
                 var parent = Path.GetDirectoryName(Path.GetFullPath(p))!;
-                var stem = CleanArchiveName(Path.GetFileNameWithoutExtension(p.TrimEnd(Path.DirectorySeparatorChar)));
+                var stem = CleanArchiveName(ArchiveStemOf(p));
                 jobs.Add((Path.Combine(parent, stem + ext), new[] { p }));
             }
         }
         else
         {
             var dir = Path.GetDirectoryName(Path.GetFullPath(inputs[0]))!;
-            jobs.Add((Path.Combine(dir, CleanArchiveName(new DirectoryInfo(dir).Name) + ext), inputs));
+            var stem = inputs.Count == 1 ? ArchiveStemOf(inputs[0]) : new DirectoryInfo(dir).Name;
+            if (string.IsNullOrEmpty(stem)) stem = new DirectoryInfo(dir).Name;
+            jobs.Add((Path.Combine(dir, CleanArchiveName(stem) + ext), inputs));
         }
 
         var made = new List<string>();

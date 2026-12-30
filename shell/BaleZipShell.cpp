@@ -12,6 +12,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shobjidl_core.h>
+#include <shlobj_core.h>
 #include <objbase.h>
 #include <string>
 #include <vector>
@@ -59,27 +60,63 @@ static std::wstring ModuleDir()
 static std::wstring ExePath() { return ModuleDir() + L"\\BaleZip.exe"; }
 static std::wstring IconLocation() { return ExePath() + L",0"; }
 
-// "Desktop" in 压缩为"Desktop.zip": display name of the first item's parent.
-static std::wstring FolderName(IShellItemArray* items)
+// "idea-2025.3.3-win" in 压缩为"idea-2025.3.3-win.zip":
+// single selection -> the item's own name (folders keep dots, files drop the last extension);
+// multiple selection -> display name of the parent folder.
+static std::wstring ArchiveStem(IShellItemArray* items)
 {
     const std::wstring fallback = L"\x538b\x7f29\x6587\x4ef6"; // 压缩文件
     if (!items) return fallback;
+    DWORD count = 0;
+    if (FAILED(items->GetCount(&count)) || count == 0) return fallback;
+
     IShellItem* item = nullptr;
     if (FAILED(items->GetItemAt(0, &item)) || !item) return fallback;
-    IShellItem* parent = nullptr;
-    if (FAILED(item->GetParent(&parent)) || !parent)
-    {
-        item->Release();
-        return fallback;
-    }
-    LPWSTR name = nullptr;
+
     std::wstring out = fallback;
-    if (SUCCEEDED(parent->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) && name)
+    if (count == 1)
     {
-        out = name;
-        CoTaskMemFree(name);
+        LPWSTR path = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
+        {
+            std::wstring p(path);
+            CoTaskMemFree(path);
+            while (!p.empty() && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+            const size_t slash = p.find_last_of(L"\\/");
+            std::wstring name = slash == std::wstring::npos ? p : p.substr(slash + 1);
+            SFGAOF attrs = 0;
+            // Folder names may contain dots (e.g. idea-2025.3.3-win); do not strip them.
+            if (FAILED(item->GetAttributes(SFGAO_FOLDER, &attrs)) || !(attrs & SFGAO_FOLDER))
+            {
+                const size_t dot = name.find_last_of(L'.');
+                if (dot != std::wstring::npos && dot > 0) name = name.substr(0, dot);
+            }
+            if (!name.empty()) out = name;
+        }
+        else
+        {
+            LPWSTR disp = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &disp)) && disp)
+            {
+                out = disp;
+                CoTaskMemFree(disp);
+            }
+        }
     }
-    parent->Release();
+    else
+    {
+        IShellItem* parent = nullptr;
+        if (SUCCEEDED(item->GetParent(&parent)) && parent)
+        {
+            LPWSTR name = nullptr;
+            if (SUCCEEDED(parent->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) && name)
+            {
+                out = name;
+                CoTaskMemFree(name);
+            }
+            parent->Release();
+        }
+    }
     item->Release();
     return out;
 }
@@ -172,11 +209,11 @@ public:
         if (_id == 0) title = L"BaleZip";
         else
         {
-            const std::wstring folder = FolderName(items);
+            const std::wstring stem = ArchiveStem(items);
             switch (_id)
             {
-                case 1: title = L"\x538b\x7f29\x4e3a\"" + folder + L".zip\""; break;          // 压缩为
-                case 2: title = L"\x538b\x7f29\x4e3a\"" + folder + L".7z\""; break;           // 压缩为
+                case 1: title = L"\x538b\x7f29\x4e3a\"" + stem + L".zip\""; break;          // 压缩为
+                case 2: title = L"\x538b\x7f29\x4e3a\"" + stem + L".7z\""; break;           // 压缩为
                 case 3: title = L"\x538b\x7f29\x4e3a\x72ec\x7acb\x7684\"\x538b\x7f29\x6587\x4ef6/\x6587\x4ef6\x5939\x540d.zip\""; break; // 压缩为独立的"压缩文件/文件夹名.zip"
                 case 4: title = L"\x65b0\x5efa\x538b\x7f29\x5305 (BaleZip)..."; break;       // 新建压缩包
                 case 5: title = L"\x6821\x9a8c\x548c\x4fe1\x606f..."; break;               // 校验和信息
