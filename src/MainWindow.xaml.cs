@@ -1742,12 +1742,15 @@ public sealed partial class MainWindow : Window
         {
             _checksumWindow = new ChecksumWindow(paths);
             _checksumWindow.Closed += (_, _) => _checksumWindow = null;
+            _checksumWindow.Activate();
+            // 比系统默认略收一点（默认约 1920x1025 逻辑像素），并尽量在桌面居中
+            App.PlaceCentered(_checksumWindow, 1600, 900, 860, 520);
         }
-        else if (paths is { Count: > 0 })
+        else
         {
-            _checksumWindow.AddPaths(paths);
+            if (paths is { Count: > 0 }) _checksumWindow.AddPaths(paths);
+            _checksumWindow.Activate();
         }
-        _checksumWindow.Activate();
     }
 
     private void ToggleGridLines()

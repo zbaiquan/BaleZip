@@ -43,8 +43,7 @@ public partial class App : Application
     internal const int MinUninstallWindowHeight = 520;
 
     /// <summary>
-    /// 按显示器工作区计算初始窗口位置与物理像素尺寸。
-    /// 大屏（含 4K 150%）保持原有的 (100, 80, 1900, 1200) 不变；
+    /// 按显示器工作区计算初始窗口位置与物理像素尺寸：默认尺寸不变，尽量在桌面居中；
     /// 仅当工作区不足以容纳时收敛，且不把窗口压得小于程序级最小尺寸。
     /// </summary>
     internal static (int X, int Y, int Width, int Height) ComputeWindowBounds(
@@ -62,9 +61,40 @@ public partial class App : Application
         var maxH = Math.Max(1, workH - edge * 2);
         var w = Math.Clamp(Math.Min(desiredW, maxW), Math.Min(minW, maxW), maxW);
         var h = Math.Clamp(Math.Min(desiredH, maxH), Math.Min(minH, maxH), maxH);
-        var x = Math.Clamp(100, workLeft + edge, Math.Max(workLeft + edge, workRight - w - edge));
-        var y = Math.Clamp(80, workTop + edge, Math.Max(workTop + edge, workBottom - h - edge));
+        var x = Math.Clamp(workLeft + (workW - w) / 2, workLeft + edge, Math.Max(workLeft + edge, workRight - w - edge));
+        var y = Math.Clamp(workTop + (workH - h) / 2, workTop + edge, Math.Max(workTop + edge, workBottom - h - edge));
         return (x, y, w, h);
+    }
+
+    /// <summary>
+    /// 按所在显示器工作区把辅助窗口设为指定逻辑尺寸并居中（物理像素定位）。
+    /// 尺寸会按工作区收敛，保证不越界且不小于给定下限。
+    /// </summary>
+    internal static void PlaceCentered(Window window, int widthDips, int heightDips, int minWidthDips, int minHeightDips)
+    {
+        try
+        {
+            var hwnd = WindowNative.GetWindowHandle(window);
+            var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (!GetMonitorInfo(monitor, ref info)) return;
+            var scale = Math.Max(96, GetDpiForWindow(hwnd)) / 96.0;
+            var workW = Math.Max(1, info.rcWork.Right - info.rcWork.Left);
+            var workH = Math.Max(1, info.rcWork.Bottom - info.rcWork.Top);
+            const int edge = 12;
+            var minW = (int)Math.Ceiling(minWidthDips * scale);
+            var minH = (int)Math.Ceiling(minHeightDips * scale);
+            var maxW = Math.Max(1, workW - edge * 2);
+            var maxH = Math.Max(1, workH - edge * 2);
+            var w = Math.Clamp((int)Math.Round(widthDips * scale), Math.Min(minW, maxW), maxW);
+            var h = Math.Clamp((int)Math.Round(heightDips * scale), Math.Min(minH, maxH), maxH);
+            var x = Math.Clamp(info.rcWork.Left + (workW - w) / 2,
+                info.rcWork.Left + edge, Math.Max(info.rcWork.Left + edge, info.rcWork.Right - w - edge));
+            var y = Math.Clamp(info.rcWork.Top + (workH - h) / 2,
+                info.rcWork.Top + edge, Math.Max(info.rcWork.Top + edge, info.rcWork.Bottom - h - edge));
+            SetWindowPos(hwnd, IntPtr.Zero, x, y, w, h, 0x0004 /* SWP_NOZORDER */);
+        }
+        catch { /* 取不到显示器信息时保留系统默认位置 */ }
     }
 
     internal static string SelfTest()
@@ -86,7 +116,8 @@ public partial class App : Application
             var inside = b.X >= 0 && b.Y >= 0 && b.X + b.Width <= c.WorkW && b.Y + b.Height <= c.WorkH;
             var scale = c.Dpi / 96.0;
             var minOk = b.Width >= MinMainWindowWidth * scale - 1 && b.Height >= MinMainWindowHeight * scale - 1;
-            var defaultOk = b.X == 100 && b.Y == 80 && b.Width == 1900 && b.Height == 1200;
+            var defaultOk = b.X == (c.WorkW - 1900) / 2 && b.Y == (c.WorkH - 1200) / 2
+                         && b.Width == 1900 && b.Height == 1200;
             lines.Add($"  {c.Name}: inside={inside} min={minOk} default-kept={(c.Exact ? defaultOk.ToString() : "n/a")} [{b.X},{b.Y} {b.Width}x{b.Height}]");
             if (!inside || !minOk || (c.Exact && !defaultOk))
                 throw new InvalidOperationException($"Window bounds assertion failed: {c.Name}");
@@ -127,7 +158,7 @@ public partial class App : Application
         catch { /* 图标缺失时沿用默认 */ }
 
         // 直接用物理像素设置窗口尺寸，避开 AppWindow.Resize 在高 DPI 下的换算偏差；
-        // 按所在显示器工作区收敛，4K 150% 等大屏保持原有尺寸与位置不变。
+        // 按所在显示器工作区收敛，默认尺寸不变并在桌面居中。
         var hwnd = WindowNative.GetWindowHandle(_window);
         int wx = 100, wy = 80, ww = 1900, wh = 1200;
         try
