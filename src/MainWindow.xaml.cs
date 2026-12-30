@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -230,24 +231,19 @@ public sealed partial class MainWindow : Window
                 SetBusy(false, "解压失败");
                 return;
             }
+            var autoOpen = AppSettings.Current.OpenFolderAfterExtract;
+            if (autoOpen) OpenExplorerFolder(outputDir);
             var done = new ContentDialog
             {
                 Title = "解压完成",
-                Content = $"已解压到：\n{outputDir}",
-                PrimaryButtonText = "打开文件夹",
+                Content = autoOpen ? $"已解压到：\n{outputDir}\n\n已自动打开目标文件夹。" : $"已解压到：\n{outputDir}",
+                PrimaryButtonText = autoOpen ? null : "打开文件夹",
                 CloseButtonText = "好",
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = RootGrid.XamlRoot
             };
             if (await done.ShowAsync() == ContentDialogResult.Primary)
-            {
-                try
-                {
-                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{outputDir}\"")
-                    { UseShellExecute = true });
-                }
-                catch { /* 资源管理器不可用时忽略 */ }
-            }
+                OpenExplorerFolder(outputDir);
             SetBusy(false, "解压完成");
         }
         catch (Exception ex)
@@ -255,6 +251,15 @@ public sealed partial class MainWindow : Window
             await ShowErrorAsync("解压失败", ex.Message);
             SetBusy(false, "出错");
         }
+    }
+
+    private static void OpenExplorerFolder(string dir)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch { /* 资源管理器不可用时忽略 */ }
     }
 
     // ---- 内容预览 ---------------------------------------------------------
@@ -442,6 +447,25 @@ public sealed partial class MainWindow : Window
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
+    private static IReadOnlyList<string>? BuildExcludePatterns()
+    {
+        var s = AppSettings.Current;
+        if (!s.ExcludeThumbsDb && !s.ExcludeFileTypesEnabled) return null;
+        return AppSettings.ParseExcludePatterns(s.ExcludeFileTypesEnabled ? s.ExcludeFileTypes : null, s.ExcludeThumbsDb);
+    }
+
+    private static string GetInitialOutputFolder()
+    {
+        var s = AppSettings.Current;
+        if (s.RememberLastOutputFolder && !string.IsNullOrWhiteSpace(s.LastOutputFolder)
+            && Directory.Exists(s.LastOutputFolder))
+            return s.LastOutputFolder;
+        if (!s.RememberLastOutputFolder && !string.IsNullOrWhiteSpace(s.CustomOutputFolder)
+            && Directory.Exists(s.CustomOutputFolder))
+            return s.CustomOutputFolder;
+        return Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+    }
+
     private async Task CreateArchiveAsync(IReadOnlyList<string> inputs, string? suggestedName = null)
     {
         if (_busy || inputs.Count == 0) return;
@@ -470,11 +494,13 @@ public sealed partial class MainWindow : Window
         var password = CreatePasswordBox.Password.Length > 0 ? CreatePasswordBox.Password : null;
         var volume = CreateVolumeBox.SelectedIndex > 0 ? CreateVolumeBox.SelectedValue as string : null;
 
+        var s = AppSettings.Current;
         SetBusy(true, "压缩中…");
         try
         {
             var result = await SevenZipRunner.CreateAsync(
-                new CreateOptions(archivePath, finalInputs, format, level, password, volume),
+                new CreateOptions(archivePath, finalInputs, format, level, password, volume,
+                    BuildExcludePatterns(), s.SingleFolderNoRoot),
                 MakeProgress("压缩"), CancellationToken.None);
             // 先复位 busy / 进度条，再弹任何对话框，否则「压缩完成」与「压缩中…」会同时出现，
             // 且后续 OpenArchiveAsync 会被 _busy 挡住。
@@ -483,6 +509,26 @@ public sealed partial class MainWindow : Window
             {
                 await ShowErrorAsync("压缩失败", result.FriendlyError ?? "未知错误");
                 return;
+            }
+            // 分卷 ZIP 是按字节切分的裸流，成品已拆成 .001/.002，无法再整体做 CRC 校验。
+            var hasVolume = volume is not null && volume is not ("不分卷" or "none" or "0");
+            if (s.VerifyAfterCompress && !(hasVolume && format == "zip"))
+            {
+                SetBusy(true, "校验中…");
+                var verify = await SevenZipRunner.TestAsync(archivePath, password);
+                SetBusy(false, verify.Success ? "校验通过" : "校验失败");
+                if (!verify.Success)
+                {
+                    await ShowErrorAsync("压缩后校验失败",
+                        "压缩包已生成，但 CRC 完整性检查未通过，请检查磁盘空间或重试。");
+                    return;
+                }
+            }
+            var outDir = Path.GetDirectoryName(archivePath);
+            if (!string.IsNullOrEmpty(outDir))
+            {
+                s.LastOutputFolder = outDir;
+                AppSettings.Save();
             }
             var done = new ContentDialog
             {
@@ -598,8 +644,11 @@ public sealed partial class MainWindow : Window
             SetBusy(true, "压缩中…");
             try
             {
+                var quickLevel = AppSettings.Current.DefaultCompressionLevel switch
+                    { 0 => 1, 1 => 5, 2 => 7, _ => 9 };
                 var result = await SevenZipRunner.CreateAsync(
-                    new CreateOptions(archivePath, ins, format, 5, null, null),
+                    new CreateOptions(archivePath, ins, format, quickLevel, null, null,
+                        BuildExcludePatterns(), AppSettings.Current.SingleFolderNoRoot),
                     MakeProgress("压缩"), CancellationToken.None);
                 // 先复位 busy 再弹任何对话框，避免「压缩完成」与进度条并存。
                 SetBusy(false, result.Success ? "压缩完成" : "压缩失败");
@@ -787,7 +836,7 @@ public sealed partial class MainWindow : Window
         CreateNameBox = new TextBox
         {
             Header = "保存位置",
-            Text = Environment.GetFolderPath(Environment.SpecialFolder.Desktop)
+            Text = GetInitialOutputFolder()
         };
         right.Children.Add(CreateNameBox);
 
@@ -804,7 +853,11 @@ public sealed partial class MainWindow : Window
         CreateFormatBox = new ComboBox { Header = "格式", SelectedIndex = 1 };
         CreateFormatBox.Items.Add("7z（高压缩比）");
         CreateFormatBox.Items.Add("ZIP（通用，默认）");
-        CreateLevelBox = new ComboBox { Header = "压缩级别", SelectedIndex = 1 };
+        CreateLevelBox = new ComboBox
+        {
+            Header = "压缩级别",
+            SelectedIndex = Math.Clamp(AppSettings.Current.DefaultCompressionLevel, 0, 3)
+        };
         CreateLevelBox.Items.Add("快速");
         CreateLevelBox.Items.Add("均衡");
         CreateLevelBox.Items.Add("较高");
@@ -1006,9 +1059,9 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 智能解压规则：
-    /// 包内只有一个顶层文件夹时不再额外套一层，避免出现 包名/包名 的嵌套；
-    /// 其它情况建同名文件夹，已存在则依次用 (2)(3) 递增，绝不覆盖旧目录。
+    /// 智能解压规则（均受设置页开关控制）：
+    /// 单根文件夹直接展开、单文件是否另建文件夹；其余情况建同名文件夹，
+    /// 已存在则依次用 (2)(3) 递增，绝不覆盖旧目录。
     /// </summary>
     private Task ExtractToSmartFolderAsync(string archiveDir, string baseName)
     {
@@ -1017,8 +1070,14 @@ public sealed partial class MainWindow : Window
                          .Select(p => p.Split('/')[0])
                          .Distinct(StringComparer.OrdinalIgnoreCase)
                          .ToList();
-        var singleRootFolder = roots.Count == 1 && paths.Any(p => p.Contains('/'));
-        return ExtractToFolderAsync(singleRootFolder ? archiveDir : UniqueFolder(archiveDir, baseName));
+        var hasSubPath = paths.Any(p => p.Contains('/'));
+        var singleRootFolder = roots.Count == 1 && hasSubPath;
+        var singleFile = roots.Count == 1 && !hasSubPath;
+        var s = AppSettings.Current;
+        var target = (singleRootFolder && s.ExtractSingleRootDirectly) || (singleFile && !s.ExtractSingleFileToFolder)
+            ? archiveDir
+            : UniqueFolder(archiveDir, baseName);
+        return ExtractToFolderAsync(target);
     }
 
     private static string UniqueFolder(string parent, string name)
@@ -1941,10 +2000,8 @@ public sealed partial class MainWindow : Window
     private async Task ShowSettingsAsync()
     {
         var s = AppSettings.Current;
-        var before = (s.Theme, s.ShowGridLines, s.FullRowSelect,
-                      s.SingleClickOpen, s.EscToExit, s.RecentHistory, s.CheckUpdatesOnStartup,
-                      s.SidebarWidth);
-        var beforeColumns = s.VisibleColumns.ToList();
+        // JSON 快照整体回滚：设置项变多后不再逐字段手工还原，避免漏掉任何开关。
+        var snapshot = JsonSerializer.Serialize(s);
 
         var general = new StackPanel { Spacing = 6 };
         var themeBox = new ComboBox { Header = "主题", Width = 220, SelectedIndex = s.Theme };
@@ -1969,6 +2026,101 @@ public sealed partial class MainWindow : Window
         general.Children.Add(MakeSettingRow("启动时检查更新",
             "开启后仅在启动时做一次只读版本检查；默认关闭，不后台常驻、不自动下载。",
             s.CheckUpdatesOnStartup, v => { s.CheckUpdatesOnStartup = v; AppSettings.Save(); }));
+
+        var extract = new StackPanel { Spacing = 6 };
+        extract.Children.Add(MakeSettingRow("解压后自动打开文件夹",
+            "解压完成后直接在资源管理器打开目标文件夹；关闭时仍可在完成弹窗里点「打开文件夹」。",
+            s.OpenFolderAfterExtract, v => { s.OpenFolderAfterExtract = v; AppSettings.Save(); }));
+        extract.Children.Add(MakeSettingRow("单根文件夹直接展开",
+            "包内所有条目都在同一个顶层文件夹下时不再额外套一层；作用于「解压到「包名」（推荐）」。",
+            s.ExtractSingleRootDirectly, v => { s.ExtractSingleRootDirectly = v; AppSettings.Save(); }));
+        extract.Children.Add(MakeSettingRow("单个文件解压到新文件夹",
+            "包里只有一个文件时也放进以压缩包命名的文件夹；关闭时直接放在压缩包所在目录。",
+            s.ExtractSingleFileToFolder, v => { s.ExtractSingleFileToFolder = v; AppSettings.Save(); }));
+
+        var compress = new StackPanel { Spacing = 6 };
+        compress.Children.Add(MakeSettingRow("只压缩单个文件夹时不创建根文件夹",
+            "拖入单个文件夹时把里面的内容直接打到包根目录；关闭时保留文件夹这一层。",
+            s.SingleFolderNoRoot, v => { s.SingleFolderNoRoot = v; AppSettings.Save(); }));
+        compress.Children.Add(MakeSettingRow("排除 Thumbs.db",
+            "压缩时自动跳过 Windows 缩略图缓存文件 Thumbs.db。",
+            s.ExcludeThumbsDb, v => { s.ExcludeThumbsDb = v; AppSettings.Save(); }));
+        var excludeBox = new TextBox
+        {
+            Header = "排除的文件类型",
+            Text = s.ExcludeFileTypes,
+            IsEnabled = s.ExcludeFileTypesEnabled,
+            PlaceholderText = "*.bak; *.tmp;"
+        };
+        var excludeRow = MakeSettingRow("按类型排除文件",
+            "按分号分隔的通配符跳过文件，例如 *.bak; *.tmp;。",
+            s.ExcludeFileTypesEnabled, v =>
+            {
+                s.ExcludeFileTypesEnabled = v;
+                excludeBox.IsEnabled = v;
+                AppSettings.Save();
+            });
+        compress.Children.Add(excludeRow);
+        excludeBox.TextChanged += (_, _) =>
+        {
+            s.ExcludeFileTypes = excludeBox.Text;
+            AppSettings.Save();
+        };
+        compress.Children.Add(excludeBox);
+        compress.Children.Add(MakeSettingRow("压缩后测试压缩文件",
+            "压缩完成后做一次 CRC 完整性检查；校验失败会明确提示。",
+            s.VerifyAfterCompress, v => { s.VerifyAfterCompress = v; AppSettings.Save(); }));
+
+        compress.Children.Add(new TextBlock { Text = "默认保存位置", FontSize = 14, Margin = new Thickness(0, 10, 0, 0) });
+        var outputModeBox = new ComboBox { Width = 300, SelectedIndex = s.RememberLastOutputFolder ? 0 : 1 };
+        outputModeBox.Items.Add("使用上次新建压缩包时的文件夹");
+        outputModeBox.Items.Add("使用自定义默认文件夹");
+        compress.Children.Add(outputModeBox);
+        var customFolderRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var customFolderBox = new TextBox
+        {
+            Header = "默认文件夹",
+            Text = s.CustomOutputFolder,
+            IsEnabled = !s.RememberLastOutputFolder,
+            PlaceholderText = "留空则使用桌面",
+            Width = 320
+        };
+        outputModeBox.SelectionChanged += (_, _) =>
+        {
+            s.RememberLastOutputFolder = outputModeBox.SelectedIndex == 0;
+            customFolderBox.IsEnabled = !s.RememberLastOutputFolder;
+            AppSettings.Save();
+        };
+        customFolderBox.TextChanged += (_, _) =>
+        {
+            s.CustomOutputFolder = customFolderBox.Text;
+            AppSettings.Save();
+        };
+        var browseFolder = new Button { Content = "浏览…", VerticalAlignment = VerticalAlignment.Bottom };
+        browseFolder.Click += async (_, _) =>
+        {
+            try
+            {
+                var picker = new FolderPicker { CommitButtonText = "选择默认文件夹" };
+                picker.FileTypeFilter.Add("*");
+                InitializePicker(picker);
+                var folder = await picker.PickSingleFolderAsync();
+                if (folder is not null) customFolderBox.Text = folder.Path;
+            }
+            catch { /* 对话框期间选择器不可用时保留手动输入 */ }
+        };
+        customFolderRow.Children.Add(customFolderBox);
+        customFolderRow.Children.Add(browseFolder);
+        compress.Children.Add(customFolderRow);
+
+        var defaultLevelBox = new ComboBox { Header = "默认压缩级别", Width = 220, SelectedIndex = s.DefaultCompressionLevel };
+        foreach (var lv in new[] { "快速", "均衡", "较高", "极限" }) defaultLevelBox.Items.Add(lv);
+        defaultLevelBox.SelectionChanged += (_, _) =>
+        {
+            s.DefaultCompressionLevel = defaultLevelBox.SelectedIndex;
+            AppSettings.Save();
+        };
+        compress.Children.Add(defaultLevelBox);
 
         var view = new StackPanel { Spacing = 6 };
         view.Children.Add(MakeSettingRow("显示网格线", "在文件列表每行之间绘制分隔线。",
@@ -2050,9 +2202,9 @@ public sealed partial class MainWindow : Window
         };
         advanced.Children.Add(openConfig);
 
-        var panels = new[] { general, view, advanced, BuildAssociationPanel() };
+        var panels = new[] { general, extract, compress, view, advanced, BuildAssociationPanel() };
         var nav = new ListView { Width = 160, SelectionMode = ListViewSelectionMode.Single };
-        foreach (var name in new[] { "常规", "查看", "高级", "文件关联" }) nav.Items.Add(name);
+        foreach (var name in new[] { "常规", "解压", "压缩", "查看", "高级", "文件关联" }) nav.Items.Add(name);
         var right = new ScrollViewer
         {
             Padding = new Thickness(20, 4, 8, 4),
@@ -2087,15 +2239,12 @@ public sealed partial class MainWindow : Window
         var result = await dialog.ShowAsync();
         if (result != ContentDialogResult.Primary)
         {
-            s.Theme = before.Theme;
-            s.ShowGridLines = before.ShowGridLines;
-            s.FullRowSelect = before.FullRowSelect;
-            s.SingleClickOpen = before.SingleClickOpen;
-            s.EscToExit = before.EscToExit;
-            s.RecentHistory = before.RecentHistory;
-            s.CheckUpdatesOnStartup = before.CheckUpdatesOnStartup;
-            s.SidebarWidth = before.SidebarWidth;
-            s.VisibleColumns = beforeColumns;
+            var restored = JsonSerializer.Deserialize<AppSettings>(snapshot);
+            if (restored is not null)
+            {
+                AppSettings.Current = restored;
+                s = restored;
+            }
             ApplyAll();
             LoadRecentHistory();
         }

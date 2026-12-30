@@ -1,10 +1,11 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace BaleZip;
 
 /// <summary>
 /// 本地偏好设置。只写自身配置目录（便携版写程序目录），配置读写不写注册表、不联网、不常驻。
-/// Theme：0 跟随系统 / 1 浅色 / 2 深色。
+/// Theme：0 跟随系统 / 1 浅色 / 2 深色。DefaultCompressionLevel：0 快速 / 1 均衡 / 2 较高 / 3 极限。
 /// </summary>
 public sealed class AppSettings
 {
@@ -19,12 +20,47 @@ public sealed class AppSettings
     public double SidebarWidth { get; set; } = 202;
     public List<string> RecentFiles { get; set; } = new();
 
+    // 解压偏好
+    public bool OpenFolderAfterExtract { get; set; } = false;
+    public bool ExtractSingleRootDirectly { get; set; } = true;
+    public bool ExtractSingleFileToFolder { get; set; } = false;
+
+    // 压缩偏好
+    public bool ExcludeThumbsDb { get; set; } = true;
+    public bool ExcludeFileTypesEnabled { get; set; } = false;
+    public string ExcludeFileTypes { get; set; } = "*.bak; *.tmp;";
+    public bool SingleFolderNoRoot { get; set; } = false;
+    public bool VerifyAfterCompress { get; set; } = false;
+    public bool RememberLastOutputFolder { get; set; } = true;
+    public string CustomOutputFolder { get; set; } = string.Empty;
+    public string LastOutputFolder { get; set; } = string.Empty;
+    public int DefaultCompressionLevel { get; set; } = 1;
+
     /// <summary>文件列表可见列；名称列固定显示，这里只保存 7 个可勾选项。空列表表示全部隐藏。</summary>
     public List<string> VisibleColumns { get; set; } = new(DefaultColumns);
 
     public static readonly string[] KnownColumns =
         { "Size", "Packed", "Date", "Crc", "Type", "Attributes", "Method" };
     public static readonly string[] DefaultColumns = { "Size", "Packed", "Date", "Crc" };
+
+    /// <summary>
+    /// 把分号分隔的通配符列表解析成去重的小写模式；支持 *.bak 与 Thumbs.db 这类精确文件名。
+    /// 与「排除 Thumbs.db」开关合并后交给内核层过滤，文件名与包内相对路径任一命中即排除。
+    /// </summary>
+    public static IReadOnlyList<string> ParseExcludePatterns(string? text, bool excludeThumbsDb)
+    {
+        var list = new List<string>();
+        if (excludeThumbsDb) list.Add("thumbs.db");
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            foreach (var raw in text.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var item = raw.Trim().ToLowerInvariant();
+                if (item.Length > 0 && !list.Contains(item)) list.Add(item);
+            }
+        }
+        return list;
+    }
 
     /// <summary>按固定列顺序过滤无效值并去重；null 视为默认列。</summary>
     public static IReadOnlyList<string> NormalizeColumns(IEnumerable<string>? columns)
@@ -34,9 +70,16 @@ public sealed class AppSettings
         return KnownColumns.Where(set.Contains).ToArray();
     }
 
+    private static string TrimText(string? text, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var s = text.Trim();
+        return s.Length <= maxLength ? s : s[..maxLength];
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    public static AppSettings Current { get; private set; } = new();
+    public static AppSettings Current { get; internal set; } = new();
 
     /// <summary>便携包随附「启动说明.txt」且目录可写时，配置才落在程序目录；安装版一律写用户目录。</summary>
     public static string ConfigPath { get; } = ResolveConfigPath();
@@ -100,6 +143,10 @@ public sealed class AppSettings
                 .Take(12)
                 .ToList();
             loaded.VisibleColumns = NormalizeColumns(loaded.VisibleColumns).ToList();
+            loaded.DefaultCompressionLevel = Math.Clamp(loaded.DefaultCompressionLevel, 0, 3);
+            loaded.ExcludeFileTypes = TrimText(loaded.ExcludeFileTypes, 1024);
+            loaded.CustomOutputFolder = TrimText(loaded.CustomOutputFolder, 512);
+            loaded.LastOutputFolder = TrimText(loaded.LastOutputFolder, 512);
             Current = loaded;
         }
         catch
@@ -140,7 +187,19 @@ public sealed class AppSettings
                 CheckUpdatesOnStartup = true,
                 SidebarWidth = 268,
                 RecentFiles = new List<string> { @"C:\tmp\sample.zip" },
-                VisibleColumns = new List<string> { "Size", "Crc", "Type" }
+                VisibleColumns = new List<string> { "Size", "Crc", "Type" },
+                OpenFolderAfterExtract = true,
+                ExtractSingleRootDirectly = false,
+                ExtractSingleFileToFolder = true,
+                ExcludeThumbsDb = false,
+                ExcludeFileTypesEnabled = true,
+                ExcludeFileTypes = "*.bak; *.tmp;",
+                SingleFolderNoRoot = true,
+                VerifyAfterCompress = true,
+                RememberLastOutputFolder = false,
+                CustomOutputFolder = @"C:\out",
+                LastOutputFolder = @"C:\last",
+                DefaultCompressionLevel = 3
             };
             File.WriteAllText(path, JsonSerializer.Serialize(sample, JsonOptions));
             var back = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), JsonOptions);
@@ -157,7 +216,21 @@ public sealed class AppSettings
                 lines.Add($"  sidebar-width: {back.SidebarWidth == 268}");
                 lines.Add($"  recent-files: {back.RecentFiles.Count == 1}");
                 lines.Add($"  visible-columns: {back.VisibleColumns.SequenceEqual(new[] { "Size", "Crc", "Type" })}");
+                lines.Add($"  open-folder-after-extract: {back.OpenFolderAfterExtract}");
+                lines.Add($"  extract-single-root-directly: {!back.ExtractSingleRootDirectly}");
+                lines.Add($"  extract-single-file-to-folder: {back.ExtractSingleFileToFolder}");
+                lines.Add($"  exclude-thumbs-db: {!back.ExcludeThumbsDb}");
+                lines.Add($"  exclude-file-types-enabled: {back.ExcludeFileTypesEnabled}");
+                lines.Add($"  exclude-file-types: {back.ExcludeFileTypes == "*.bak; *.tmp;"}");
+                lines.Add($"  single-folder-no-root: {back.SingleFolderNoRoot}");
+                lines.Add($"  verify-after-compress: {back.VerifyAfterCompress}");
+                lines.Add($"  remember-last-output-folder: {!back.RememberLastOutputFolder}");
+                lines.Add($"  custom-output-folder: {back.CustomOutputFolder == @"C:\out"}");
+                lines.Add($"  last-output-folder: {back.LastOutputFolder == @"C:\last"}");
+                lines.Add($"  default-compression-level: {back.DefaultCompressionLevel == 3}");
             }
+            var patterns = ParseExcludePatterns("*.bak; *.tmp; Thumbs.db", true);
+            lines.Add($"settings exclude-patterns: {patterns.Count == 3 && patterns.Contains("*.bak") && patterns.Contains("*.tmp") && patterns.Contains("thumbs.db")}");
             lines.Add($"settings columns-normalize: {NormalizeColumns(new[] { "Crc", "bogus", "Size", "Crc" }).SequenceEqual(new[] { "Size", "Crc" })}");
             lines.Add($"settings columns-empty-allowed: {NormalizeColumns(Array.Empty<string>()).Count == 0}");
             lines.Add($"settings columns-default: {NormalizeColumns(null).SequenceEqual(DefaultColumns)}");

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using SevenZip;
 
 namespace BaleZip;
@@ -41,7 +42,9 @@ public sealed record CreateOptions(
     string Format,
     int Level,
     string? Password,
-    string? VolumeSize);
+    string? VolumeSize,
+    IReadOnlyList<string>? ExcludePatterns = null,
+    bool SingleFolderNoRoot = false);
 
 /// <summary>
 /// In-process 7-Zip SDK layer. Uses the COM interface exposed by 7z.dll
@@ -165,10 +168,10 @@ public static class SevenZipRunner
 
                 // CompressFiles 只吃文件路径，传文件夹会漏内容 / 报错。
                 // 用 FileDictionary 展开目录并保留包内相对路径，文件与文件夹可混选。
-                var dict = BuildFileDictionary(options.Inputs);
+                var dict = BuildFileDictionary(options.Inputs, options.ExcludePatterns, options.SingleFolderNoRoot);
                 if (dict.Count == 0)
                     return new CommandResult(false, 1, string.Empty, string.Empty,
-                        "没有可压缩的文件（所选项目为空或全是空文件夹）");
+                        "没有可压缩的文件（所选项目为空、全是空文件夹，或全被排除规则过滤）");
                 compressor.CompressFileDictionary(dict, baseName, options.Password ?? string.Empty);
 
                 var produced = volume > 0 ? baseName : options.ArchivePath;
@@ -182,9 +185,13 @@ public static class SevenZipRunner
         }, ct);
 
     /// <summary>包内条目名 -> 磁盘文件绝对路径；目录递归展开，重名自动加 (2)。</summary>
-    private static Dictionary<string, string> BuildFileDictionary(IReadOnlyList<string> inputs)
+    private static Dictionary<string, string> BuildFileDictionary(
+        IReadOnlyList<string> inputs,
+        IReadOnlyList<string>? excludePatterns,
+        bool singleFolderNoRoot)
     {
         var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var matchers = CompileExcludePatterns(excludePatterns);
         foreach (var raw in inputs)
         {
             var path = Path.GetFullPath(raw);
@@ -192,18 +199,45 @@ public static class SevenZipRunner
             {
                 var root = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                 var rootName = Path.GetFileName(root);
+                // 「只压缩单个文件夹时不创建根文件夹」仅在唯一输入且为文件夹时生效。
+                var stripRoot = singleFolderNoRoot && inputs.Count == 1;
                 foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
                 {
                     var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
-                    AddEntry(dict, rootName + "/" + rel, file);
+                    if (IsExcluded(file, rel, matchers)) continue;
+                    AddEntry(dict, stripRoot ? rel : rootName + "/" + rel, file);
                 }
             }
             else if (File.Exists(path))
             {
+                if (IsExcluded(path, Path.GetFileName(path), matchers)) continue;
                 AddEntry(dict, Path.GetFileName(path), path);
             }
         }
         return dict;
+    }
+
+    private static List<Regex> CompileExcludePatterns(IReadOnlyList<string>? patterns)
+    {
+        var list = new List<Regex>();
+        if (patterns is null) return list;
+        foreach (var raw in patterns)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var expr = "^" + Regex.Escape(raw.Trim()).Replace("\\*", ".*").Replace("\\?", ".") + "$";
+            list.Add(new Regex(expr, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+        }
+        return list;
+    }
+
+    private static bool IsExcluded(string filePath, string entryPath, List<Regex> matchers)
+    {
+        if (matchers.Count == 0) return false;
+        var fileName = Path.GetFileName(filePath);
+        var normalized = entryPath.Replace('\\', '/');
+        foreach (var re in matchers)
+            if (re.IsMatch(fileName) || re.IsMatch(normalized)) return true;
+        return false;
     }
 
     private static void AddEntry(Dictionary<string, string> dict, string entry, string file)
@@ -494,6 +528,30 @@ public static class SevenZipRunner
                 var zvOpen = await ListAsync(zvFiles[0], null);
                 log.AppendLine($"zip-volume-list: ok={zvOpen.Success} count={zvOpen.Entries.Count}");
             }
+
+            // 压缩排除规则、单文件夹不建根、压缩后 CRC 校验：内核层闭环自检。
+            var packDir = Path.Combine(root, "待打包 排除测试");
+            Directory.CreateDirectory(packDir);
+            await File.WriteAllTextAsync(Path.Combine(packDir, "keep.txt"), "keep", Encoding.UTF8);
+            await File.WriteAllTextAsync(Path.Combine(packDir, "Thumbs.db"), "thumb", Encoding.UTF8);
+            await File.WriteAllTextAsync(Path.Combine(packDir, "skip.bak"), "bak", Encoding.UTF8);
+            await File.WriteAllTextAsync(Path.Combine(packDir, "skip.tmp"), "tmp", Encoding.UTF8);
+            var excluded = AppSettings.ParseExcludePatterns("*.bak; *.tmp;", true);
+            var filteredZip = Path.Combine(root, "排除测试.zip");
+            var filteredCreate = await CreateAsync(new CreateOptions(
+                filteredZip, new[] { packDir }, "zip", 5, null, null, excluded, false), null, CancellationToken.None);
+            var filteredList = await ListAsync(filteredZip, null);
+            var filteredNames = filteredList.Entries.Select(e => e.Path.Replace('\\', '/')).ToArray();
+            log.AppendLine($"exclude-rules: ok={filteredCreate.Success && filteredList.Success} only-keep={filteredNames.Length == 1 && filteredNames[0].EndsWith("/keep.txt", StringComparison.OrdinalIgnoreCase)}");
+            var verifyFiltered = await TestAsync(filteredZip, null);
+            log.AppendLine($"verify-after-compress: ok={verifyFiltered.Success}");
+
+            var flatZip = Path.Combine(root, "单文件夹不建根.zip");
+            var flatCreate = await CreateAsync(new CreateOptions(
+                flatZip, new[] { packDir }, "zip", 5, null, null, excluded, true), null, CancellationToken.None);
+            var flatList = await ListAsync(flatZip, null);
+            var flatNames = flatList.Entries.Select(e => e.Path.Replace('\\', '/')).ToArray();
+            log.AppendLine($"single-folder-no-root: ok={flatCreate.Success && flatList.Success} flat={flatNames.Length == 1 && flatNames[0].Equals("keep.txt", StringComparison.OrdinalIgnoreCase)}");
         }
         catch (Exception ex)
         {
