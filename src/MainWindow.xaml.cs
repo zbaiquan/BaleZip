@@ -10,6 +10,7 @@ using Windows.UI.ViewManagement;
 using WinRT.Interop;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -1307,7 +1308,7 @@ public sealed partial class MainWindow : Window
         try
         {
             _uiSettings = new UISettings();
-            _uiSettings.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(ApplyTheme);
+            _uiSettings.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() => ApplyTheme());
         }
         catch
         {
@@ -1315,7 +1316,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ApplyTheme()
+    private void ApplyTheme(bool animate = false)
     {
         var theme = AppSettings.Current.Theme switch
         {
@@ -1324,7 +1325,77 @@ public sealed partial class MainWindow : Window
             _ => IsSystemDark() ? ElementTheme.Dark : ElementTheme.Light
         };
         RootGrid.RequestedTheme = theme;
-        ThemeButton.Content = theme == ElementTheme.Dark ? "切到浅色" : "切到深色";
+
+        var dark = theme == ElementTheme.Dark;
+        var label = dark ? "切到浅色" : "切到深色";
+        ToolTipService.SetToolTip(ThemeButton, label);
+        AutomationProperties.SetName(ThemeButton, label);
+        UpdateThemeIcon(dark, animate);
+    }
+
+    // ---- 日月主题图标：形态变形 + 点击/悬停微交互 ----------------------
+
+    private void UpdateThemeIcon(bool dark, bool animate)
+    {
+        ThemeToDarkStoryboard.Stop();
+        ThemeToLightStoryboard.Stop();
+        ThemeBurstStoryboard.Stop();
+        ThemeTwinkleStoryboard.Stop();
+
+        if (!animate)
+        {
+            SunGroup.Opacity = dark ? 0 : 1;
+            SunTransform.ScaleX = SunTransform.ScaleY = dark ? 0.35 : 1;
+            SunTransform.Rotation = dark ? -90 : 0;
+            SunTransform.TranslateX = dark ? 4 : 0;
+
+            MoonGroup.Opacity = dark ? 1 : 0;
+            MoonTransform.ScaleX = MoonTransform.ScaleY = dark ? 1 : 0.55;
+            MoonTransform.Rotation = dark ? 0 : -45;
+            MoonTransform.TranslateX = dark ? 0 : -4;
+            MoonStars.Opacity = dark ? 1 : 0;
+            MoonStarsTransform.ScaleX = MoonStarsTransform.ScaleY = dark ? 1 : 0.3;
+            ThemeHalo.Opacity = 0;
+            ThemeSpinTransform.Rotation = 0;
+            if (dark) ThemeTwinkleStoryboard.Begin();
+            return;
+        }
+
+        (dark ? ThemeToDarkStoryboard : ThemeToLightStoryboard).Begin();
+        ThemeBurstStoryboard.Begin();
+        if (dark) ThemeTwinkleStoryboard.Begin();
+    }
+
+    private void OnThemeButtonPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        ThemeHoverOutStoryboard.Stop();
+        ThemePressStoryboard.Stop();
+        ThemeReleaseStoryboard.Stop();
+        ThemeHoverInStoryboard.Begin();
+    }
+
+    private void OnThemeButtonPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        ThemeHoverInStoryboard.Stop();
+        ThemePressStoryboard.Stop();
+        ThemeReleaseStoryboard.Stop();
+        ThemeHoverOutStoryboard.Begin();
+    }
+
+    private void OnThemeButtonPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        ThemeHoverInStoryboard.Stop();
+        ThemeHoverOutStoryboard.Stop();
+        ThemeReleaseStoryboard.Stop();
+        ThemePressStoryboard.Begin();
+    }
+
+    private void OnThemeButtonPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        ThemeHoverInStoryboard.Stop();
+        ThemeHoverOutStoryboard.Stop();
+        ThemePressStoryboard.Stop();
+        ThemeReleaseStoryboard.Begin();
     }
 
     private void ApplyListOptions()
@@ -1711,7 +1782,7 @@ public sealed partial class MainWindow : Window
         var dark = RootGrid.RequestedTheme == ElementTheme.Dark;
         AppSettings.Current.Theme = dark ? 1 : 2;
         AppSettings.Save();
-        ApplyTheme();
+        ApplyTheme(animate: true);
     }
 
     // ---- 菜单事件（统一入口，命令复用既有实现） ------------------------
@@ -2237,7 +2308,10 @@ public sealed partial class MainWindow : Window
             HorizontalScrollMode = ScrollMode.Disabled
         };
         nav.SelectionChanged += (_, _) =>
+        {
             right.Content = panels[Math.Clamp(nav.SelectedIndex, 0, panels.Length - 1)];
+            right.ChangeView(null, 0, null);
+        };
         nav.SelectedIndex = 0;
 
         var body = new Grid();
@@ -2247,6 +2321,11 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(right, 1);
         body.Children.Add(nav);
         body.Children.Add(right);
+
+        // 固定弹窗高度：切换左侧分类时不再整体伸缩/跳动，超出部分在右侧区域上下滚动。
+        // 高度按当前主窗口可用空间收敛，保证小屏也能完整显示标题与底部按钮。
+        var height = Math.Clamp(RootGrid.ActualHeight - 140, 440, 600);
+        body.Height = height - 166; // 标题 24+26+12 + 内容下边距 24 + 底部按钮区 80
 
         var dialog = new ContentDialog
         {
@@ -2260,6 +2339,8 @@ public sealed partial class MainWindow : Window
         var width = Math.Min(780.0, Math.Max(560.0, RootGrid.ActualWidth - 160));
         dialog.Resources["ContentDialogMinWidth"] = width;
         dialog.Resources["ContentDialogMaxWidth"] = width;
+        dialog.Resources["ContentDialogMinHeight"] = height;
+        dialog.Resources["ContentDialogMaxHeight"] = height;
 
         var result = await dialog.ShowAsync();
         if (result != ContentDialogResult.Primary)

@@ -89,7 +89,261 @@
                 <TextBox x:Name="SearchBox" Width="230"
                          PlaceholderText="筛选压缩包内文件…"
                          TextChanged="OnSearchChanged" />
-                <Button x:Name="ThemeButton" Content="明暗切换" Click="OnThemeClick" />
+                <!-- 日月主题切换：悬停微缩放，点击旋转变形，Tooltip 保留文字说明 -->
+                <Button x:Name="ThemeButton" Style="{StaticResource IconButtonStyle}"
+                        Width="36" Height="32"
+                        Click="OnThemeClick"
+                        PointerEntered="OnThemeButtonPointerEntered"
+                        PointerExited="OnThemeButtonPointerExited"
+                        PointerPressed="OnThemeButtonPointerPressed"
+                        PointerReleased="OnThemeButtonPointerReleased"
+                        PointerCanceled="OnThemeButtonPointerExited"
+                        ToolTipService.ToolTip="切到深色"
+                        AutomationProperties.Name="切到深色">
+                    <Grid x:Name="ThemeIcon" Width="20" Height="20">
+                        <Grid.Resources>
+                            <!-- 浅色 → 深色：太阳收拢淡出，月亮旋转滑入 -->
+                            <Storyboard x:Name="ThemeToDarkStoryboard">
+                                <DoubleAnimation Storyboard.TargetName="SunGroup" Storyboard.TargetProperty="Opacity"
+                                                 From="1" To="0" Duration="0:0:0.19" />
+                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 From="1" To="0.35" Duration="0:0:0.24" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 From="1" To="0.35" Duration="0:0:0.24" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
+                                                 From="0" To="-90" Duration="0:0:0.28" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <CubicEase EasingMode="EaseInOut" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.TranslateX)"
+                                                 From="0" To="4" Duration="0:0:0.24" EnableDependentAnimation="True" />
+
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup" Storyboard.TargetProperty="Opacity"
+                                                 From="0" To="1" Duration="0:0:0.22" />
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 From="0.55" To="1" Duration="0:0:0.34" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 From="0.55" To="1" Duration="0:0:0.34" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
+                                                 From="-45" To="0" Duration="0:0:0.34" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.TranslateX)"
+                                                 From="-4" To="0" Duration="0:0:0.34" EnableDependentAnimation="True" />
+
+                                <DoubleAnimation Storyboard.TargetName="MoonStars" Storyboard.TargetProperty="Opacity"
+                                                 From="0" To="1" Duration="0:0:0.26" />
+                                <DoubleAnimation Storyboard.TargetName="MoonStars"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 From="0.3" To="1" Duration="0:0:0.32" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="MoonStars"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 From="0.3" To="1" Duration="0:0:0.32" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+
+                            <!-- 深色 → 浅色：月亮退场，太阳重新展开 -->
+                            <Storyboard x:Name="ThemeToLightStoryboard">
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup" Storyboard.TargetProperty="Opacity"
+                                                 From="1" To="0" Duration="0:0:0.17" />
+                                <DoubleAnimation Storyboard.TargetName="MoonStars" Storyboard.TargetProperty="Opacity"
+                                                 From="1" To="0" Duration="0:0:0.15" />
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 From="1" To="0.55" Duration="0:0:0.23" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 From="1" To="0.55" Duration="0:0:0.23" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
+                                                 From="0" To="-45" Duration="0:0:0.25" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.TranslateX)"
+                                                 From="0" To="-4" Duration="0:0:0.23" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="MoonStars"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 From="1" To="0.3" Duration="0:0:0.21" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="MoonStars"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 From="1" To="0.3" Duration="0:0:0.21" EnableDependentAnimation="True" />
+
+                                <DoubleAnimation Storyboard.TargetName="SunGroup" Storyboard.TargetProperty="Opacity"
+                                                 From="0" To="1" Duration="0:0:0.22" />
+                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 From="0.35" To="1" Duration="0:0:0.34" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 From="0.35" To="1" Duration="0:0:0.34" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
+                                                 From="-90" To="0" Duration="0:0:0.34" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.TranslateX)"
+                                                 From="4" To="0" Duration="0:0:0.34" EnableDependentAnimation="True" />
+                            </Storyboard>
+
+                            <!-- 点击反馈：整体旋转一圈 + 柔光扩散 -->
+                            <Storyboard x:Name="ThemeBurstStoryboard">
+                                <DoubleAnimation Storyboard.TargetName="ThemeIcon"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
+                                                 From="0" To="360" Duration="0:0:0.52" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <CubicEase EasingMode="EaseInOut" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="ThemeHalo" Storyboard.TargetProperty="Opacity"
+                                                 From="0.45" To="0" Duration="0:0:0.46" />
+                                <DoubleAnimation Storyboard.TargetName="ThemeHalo"
+                                                 Storyboard.TargetProperty="(Ellipse.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 From="0.55" To="1.65" Duration="0:0:0.46" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="ThemeHalo"
+                                                 Storyboard.TargetProperty="(Ellipse.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 From="0.55" To="1.65" Duration="0:0:0.46" EnableDependentAnimation="True" />
+                            </Storyboard>
+
+                            <!-- 深色模式星星轻微闪烁 -->
+                            <Storyboard x:Name="ThemeTwinkleStoryboard" RepeatBehavior="Forever" AutoReverse="True">
+                                <DoubleAnimation Storyboard.TargetName="MoonStars" Storyboard.TargetProperty="Opacity"
+                                                 From="0.55" To="1" Duration="0:0:1.8" BeginTime="0:0:0.45">
+                                    <DoubleAnimation.EasingFunction>
+                                        <CubicEase EasingMode="EaseInOut" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+
+                            <!-- 悬停与按下的轻微弹性缩放 -->
+                            <Storyboard x:Name="ThemeHoverInStoryboard">
+                                <DoubleAnimation Storyboard.TargetName="ThemeHoverHost"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 To="1.12" Duration="0:0:0.18" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="ThemeHoverHost"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 To="1.12" Duration="0:0:0.18" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                            <Storyboard x:Name="ThemeHoverOutStoryboard">
+                                <DoubleAnimation Storyboard.TargetName="ThemeHoverHost"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 To="1" Duration="0:0:0.16" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="ThemeHoverHost"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 To="1" Duration="0:0:0.16" EnableDependentAnimation="True" />
+                            </Storyboard>
+                            <Storyboard x:Name="ThemePressStoryboard">
+                                <DoubleAnimation Storyboard.TargetName="ThemeHoverHost"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 To="0.9" Duration="0:0:0.09" EnableDependentAnimation="True" />
+                                <DoubleAnimation Storyboard.TargetName="ThemeHoverHost"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 To="0.9" Duration="0:0:0.09" EnableDependentAnimation="True" />
+                            </Storyboard>
+                            <Storyboard x:Name="ThemeReleaseStoryboard">
+                                <DoubleAnimation Storyboard.TargetName="ThemeHoverHost"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
+                                                 To="1.12" Duration="0:0:0.15" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="ThemeHoverHost"
+                                                 Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
+                                                 To="1.12" Duration="0:0:0.15" EnableDependentAnimation="True">
+                                    <DoubleAnimation.EasingFunction>
+                                        <BackEase EasingMode="EaseOut" Amplitude="0.35" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </Grid.Resources>
+
+                        <Grid.RenderTransform>
+                            <CompositeTransform x:Name="ThemeSpinTransform" CenterX="10" CenterY="10" />
+                        </Grid.RenderTransform>
+
+                        <!-- 点击时的柔光扩散 -->
+                        <Ellipse x:Name="ThemeHalo" Width="20" Height="20" Opacity="0"
+                                 Fill="{ThemeResource ThemeButtonHaloBrush}">
+                            <Ellipse.RenderTransform>
+                                <CompositeTransform x:Name="ThemeHaloTransform" CenterX="10" CenterY="10" />
+                            </Ellipse.RenderTransform>
+                        </Ellipse>
+
+                        <!-- 悬停 / 按下缩放层 -->
+                        <Grid x:Name="ThemeHoverHost">
+                            <Grid.RenderTransform>
+                                <CompositeTransform x:Name="ThemeHoverTransform" CenterX="10" CenterY="10" />
+                            </Grid.RenderTransform>
+
+                            <!-- 太阳：8 道圆头光芒 + 中心圆盘 -->
+                            <Grid x:Name="SunGroup" Opacity="1">
+                                <Grid.RenderTransform>
+                                    <CompositeTransform x:Name="SunTransform" CenterX="10" CenterY="10" />
+                                </Grid.RenderTransform>
+                                <Path Width="20" Height="20" Stretch="None"
+                                      Stroke="{ThemeResource ThemeButtonSunBrush}"
+                                      StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Data="M10 2.4 L10 4.4 M10 15.6 L10 17.6 M2.4 10 L4.4 10 M15.6 10 L17.6 10 M4.63 4.63 L6.04 6.04 M15.37 4.63 L13.96 6.04 M4.63 15.37 L6.04 13.96 M15.37 15.37 L13.96 13.96" />
+                                <Ellipse Width="7" Height="7" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                         Fill="{ThemeResource ThemeButtonSunBrush}" />
+                            </Grid>
+
+                            <!-- 月亮：弯月 + 两颗小星 -->
+                            <Grid x:Name="MoonGroup" Opacity="0">
+                                <Grid.RenderTransform>
+                                    <CompositeTransform x:Name="MoonTransform" CenterX="10" CenterY="10" />
+                                </Grid.RenderTransform>
+                                <Path Width="20" Height="20" Stretch="None"
+                                      Fill="{ThemeResource ThemeButtonMoonBrush}"
+                                      Data="M 8.49 3.16 A 7 7 0 1 0 16.58 12.4 A 6.2 6.2 0 0 1 8.49 3.16 Z" />
+                                <Grid x:Name="MoonStars" Opacity="0">
+                                    <Grid.RenderTransform>
+                                        <CompositeTransform x:Name="MoonStarsTransform" CenterX="10" CenterY="10" />
+                                    </Grid.RenderTransform>
+                                    <Path Width="20" Height="20" Stretch="None"
+                                          Fill="{ThemeResource ThemeButtonStarBrush}"
+                                          Data="M15.6 2.4 Q15.6 4.4 17.6 4.4 Q15.6 4.4 15.6 6.4 Q15.6 4.4 13.6 4.4 Q15.6 4.4 15.6 2.4 Z M17.7 7 Q17.7 8.3 19 8.3 Q17.7 8.3 17.7 9.6 Q17.7 8.3 16.4 8.3 Q17.7 8.3 17.7 7 Z" />
+                                </Grid>
+                            </Grid>
+                        </Grid>
+                    </Grid>
+                </Button>
             </StackPanel>
         </Grid>
 
