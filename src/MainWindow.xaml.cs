@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices;
 
@@ -2305,12 +2306,37 @@ public sealed partial class MainWindow : Window
         {
             Padding = new Thickness(20, 4, 8, 4),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollMode = ScrollMode.Disabled
+            HorizontalScrollMode = ScrollMode.Disabled,
+            RenderTransform = new TranslateTransform()
         };
+        // 切换左侧分类时淡入 + 轻微右滑（150ms），由系统管理动画生命周期，连点会先停旧动画。
+        var slideIn = new Storyboard();
+        var fade = new DoubleAnimation
+        {
+            From = 0, To = 1,
+            Duration = TimeSpan.FromMilliseconds(150),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(fade, right);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        slideIn.Children.Add(fade);
+        var slide = new DoubleAnimation
+        {
+            From = 12, To = 0,
+            Duration = TimeSpan.FromMilliseconds(150),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(slide, right);
+        Storyboard.SetTargetProperty(slide, "(UIElement.RenderTransform).(TranslateTransform.X)");
+        slideIn.Children.Add(slide);
+
         nav.SelectionChanged += (_, _) =>
         {
+            slideIn.Stop();
             right.Content = panels[Math.Clamp(nav.SelectedIndex, 0, panels.Length - 1)];
             right.ChangeView(null, 0, null);
+            if (right.IsLoaded) slideIn.Begin();
         };
         nav.SelectedIndex = 0;
 
@@ -2343,6 +2369,7 @@ public sealed partial class MainWindow : Window
         dialog.Resources["ContentDialogMaxHeight"] = height;
 
         var result = await dialog.ShowAsync();
+        slideIn.Stop();
         if (result != ContentDialogResult.Primary)
         {
             var restored = JsonSerializer.Deserialize<AppSettings>(snapshot);
