@@ -214,18 +214,52 @@ public sealed partial class MainWindow : Window
     private async Task ExtractAsync(string outputDir, IReadOnlyList<string>? selected = null)
     {
         if (_currentArchive is null || _busy) return;
+        outputDir = Path.GetFullPath(outputDir);
+        var wanted = selected is { Count: > 0 }
+            ? selected.ToList()
+            : _allFiles.Select(i => i.FullPath).Where(p => p is not null).Select(p => p!).ToList();
+        var plan = ExtractConflictPolicy.Analyze(wanted, outputDir);
+        ConflictResolution? resolution = null;
+        if (plan.Conflicts.Count > 0)
+        {
+            resolution = await AskExtractConflictsAsync(plan, outputDir);
+            if (resolution is null) { SetBusy(false, "已取消"); return; }
+        }
+        // 选择「跳过」的条目根本不交给解压内核；未预判到的冲突改写到临时丢弃文件，绝不静默覆盖。
+        var extractEntries = resolution is null
+            ? wanted
+            : wanted.Where(e =>
+            {
+                var target = ExtractConflictPolicy.SafeTargetPath(outputDir, e);
+                return target.Length == 0
+                    || !resolution.SkippedTargets.Contains(ExtractConflictPolicy.NormalizeKey(target, outputDir));
+            }).ToList();
+        var discard = resolution is null
+            ? string.Empty
+            : Path.Combine(Path.GetTempPath(), "BaleZip-Discard-" + Guid.NewGuid().ToString("N") + ".tmp");
+        Func<string, string?>? resolver = resolution is null
+            ? null
+            : raw => resolution.Map.TryGetValue(ExtractConflictPolicy.NormalizeKey(raw, outputDir), out var target)
+                ? target
+                : discard;
+
         SetBusy(true, "解压中…");
         try
         {
-            var result = await SevenZipRunner.ExtractAsync(
-                _currentArchive, outputDir, _currentPassword, selected, MakeProgress("解压"));
-            if (!result.Success && result.IsWrongPassword)
+            CommandResult result = new(true, 0, string.Empty, string.Empty, null);
+
+            if (extractEntries.Count > 0)
             {
-                var ask = await AskPasswordAsync("密码不正确", "请重新输入解压密码", false);
-                if (!ask.Ok) { SetBusy(false, "已取消"); return; }
-                _currentPassword = ask.Password;
                 result = await SevenZipRunner.ExtractAsync(
-                    _currentArchive, outputDir, _currentPassword, selected, MakeProgress("解压"));
+                    _currentArchive, outputDir, _currentPassword, extractEntries, MakeProgress("解压"), resolver);
+                if (!result.Success && result.IsWrongPassword)
+                {
+                    var ask = await AskPasswordAsync("密码不正确", "请重新输入解压密码", false);
+                    if (!ask.Ok) { SetBusy(false, "已取消"); return; }
+                    _currentPassword = ask.Password;
+                    result = await SevenZipRunner.ExtractAsync(
+                        _currentArchive, outputDir, _currentPassword, extractEntries, MakeProgress("解压"), resolver);
+                }
             }
             if (!result.Success)
             {
@@ -235,10 +269,15 @@ public sealed partial class MainWindow : Window
             }
             var autoOpen = AppSettings.Current.OpenFolderAfterExtract;
             if (autoOpen) OpenExplorerFolder(outputDir);
+            var detail = new StringBuilder($"已解压到：\n{outputDir}");
+            if (resolution is not null)
+                detail.Append("\n\n同名冲突处理：")
+                      .Append($"覆盖 {resolution.Overwritten} · 跳过 {resolution.Skipped} · 重命名 {resolution.Renamed}");
+            if (autoOpen) detail.Append("\n\n已自动打开目标文件夹。");
             var done = new ContentDialog
             {
                 Title = "解压完成",
-                Content = autoOpen ? $"已解压到：\n{outputDir}\n\n已自动打开目标文件夹。" : $"已解压到：\n{outputDir}",
+                Content = detail.ToString(),
                 PrimaryButtonText = autoOpen ? null : "打开文件夹",
                 CloseButtonText = "好",
                 DefaultButton = ContentDialogButton.Close,
@@ -253,6 +292,151 @@ public sealed partial class MainWindow : Window
             await ShowErrorAsync("解压失败", ex.Message);
             SetBusy(false, "出错");
         }
+        finally
+        {
+            if (discard.Length > 0)
+            {
+                try { if (File.Exists(discard)) File.Delete(discard); } catch { /* ignore */ }
+            }
+        }
+    }
+
+    private sealed record ConflictResolution(
+        Dictionary<string, string?> Map,
+        HashSet<string> SkippedTargets,
+        int Overwritten,
+        int Skipped,
+        int Renamed);
+
+    /// <summary>
+    /// 主流压缩软件式同名冲突确认：覆盖 / 跳过 / 重命名，可勾选「对所有冲突文件执行相同操作」。
+    /// 取消则返回 null，整个解压不开始。
+    /// </summary>
+    private async Task<ConflictResolution?> AskExtractConflictsAsync(ExtractConflictPlan plan, string outputDir)
+    {
+        var map = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var skippedTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var overwritten = 0;
+        var skipped = 0;
+        var renamed = 0;
+        ExtractConflictAction? universal = null;
+
+        for (var i = 0; i < plan.Conflicts.Count; i++)
+        {
+            var conflict = plan.Conflicts[i];
+            var action = universal;
+            if (action is null)
+            {
+                var asked = await AskOneConflictAsync(conflict, plan.Conflicts, i, outputDir);
+                if (asked.Action is null) return null;
+                action = asked.Action;
+                if (asked.ApplyAll) universal = action;
+            }
+            var target = ExtractConflictPolicy.Decide(conflict, action.Value, plan.ReservedKeys, outputDir);
+            var key = ExtractConflictPolicy.NormalizeKey(conflict.TargetPath, outputDir);
+            map[key] = target;
+            if (target is null) skippedTargets.Add(key);
+            switch (action.Value)
+            {
+                case ExtractConflictAction.Overwrite: overwritten++; break;
+                case ExtractConflictAction.Rename:
+                    if (target is null) skipped++; else renamed++;
+                    break;
+                default: skipped++; break;
+            }
+        }
+        return new ConflictResolution(map, skippedTargets, overwritten, skipped, renamed);
+    }
+
+    private async Task<(ExtractConflictAction? Action, bool ApplyAll)> AskOneConflictAsync(
+        ExtractConflict conflict, IReadOnlyList<ExtractConflict> all, int index, string outputDir)
+    {
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(new TextBlock
+        {
+            Text = $"目标文件夹：{outputDir}",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = all.Count == 1
+                ? "下面这个文件在目标位置已经存在，希望怎么处理？"
+                : $"发现 {all.Count} 个同名文件，当前为第 {index + 1} 项，希望怎么处理？",
+            TextWrapping = TextWrapping.Wrap
+        });
+        var list = new StackPanel { Spacing = 2 };
+        foreach (var item in all.Take(4))
+        {
+            list.Children.Add(new TextBlock
+            {
+                Text = "· " + item.DisplayName,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            });
+        }
+        if (all.Count > 4)
+            list.Children.Add(new TextBlock
+            {
+                Text = $"… 等共 {all.Count} 项",
+                FontSize = 12,
+                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            });
+        if (all.Count > 1)
+            list.Children.Add(new TextBlock
+            {
+                Text = "当前文件：" + conflict.DisplayName,
+                FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap
+            });
+        stack.Children.Add(list);
+
+        CheckBox? applyAllBox = null;
+        if (all.Count > 1)
+        {
+            applyAllBox = new CheckBox { Content = "对所有冲突文件执行相同操作", IsChecked = true };
+            stack.Children.Add(applyAllBox);
+        }
+
+        ExtractConflictAction? choice = null;
+        ContentDialog dialog = null!;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        void AddChoice(string label, ExtractConflictAction action, bool accent)
+        {
+            var button = new Button { Content = label, MinWidth = 96 };
+            if (accent && Application.Current.Resources.TryGetValue("AccentButtonStyle", out var styleObj)
+                && styleObj is Style accentStyle)
+                button.Style = accentStyle;
+            button.Click += (_, _) => { choice = action; dialog.Hide(); };
+            buttons.Children.Add(button);
+        }
+        AddChoice("覆盖", ExtractConflictAction.Overwrite, true);
+        AddChoice("跳过", ExtractConflictAction.Skip, false);
+        AddChoice("重命名", ExtractConflictAction.Rename, false);
+        stack.Children.Add(buttons);
+
+        dialog = new ContentDialog
+        {
+            Title = "目标文件已存在",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            Content = new ScrollViewer
+            {
+                Content = stack,
+                MaxHeight = 460,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            },
+            XamlRoot = RootGrid.XamlRoot
+        };
+        dialog.Resources["ContentDialogMinWidth"] = 520.0;
+        dialog.Resources["ContentDialogMaxWidth"] = 520.0;
+        await dialog.ShowAsync();
+        return (choice, applyAllBox?.IsChecked == true);
     }
 
     private static void OpenExplorerFolder(string dir)

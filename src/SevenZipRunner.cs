@@ -109,12 +109,17 @@ public static class SevenZipRunner
             catch (Exception ex) { return Fail(ex); }
         }, ct);
 
+    /// <summary>
+    /// 解压；conflictResolver 在目标文件已存在时决定落盘路径（返回原路径=覆盖，返回新路径=重命名，
+    /// 返回 null=跳过）。未指定时沿用 SDK 默认行为（覆盖）。
+    /// </summary>
     public static Task<CommandResult> ExtractAsync(
         string archivePath,
         string outputDir,
         string? password,
         IReadOnlyList<string>? entries,
         IProgress<int>? progress,
+        Func<string, string?>? conflictResolver = null,
         CancellationToken ct = default)
         => Task.Run(() =>
         {
@@ -124,6 +129,14 @@ public static class SevenZipRunner
             {
                 using var ex = new SevenZipExtractor(archivePath, password ?? string.Empty);
                 ex.Extracting += (_, e) => progress?.Report(e.PercentDone);
+                if (conflictResolver is not null)
+                {
+                    ex.FileExists += (_, e) =>
+                    {
+                        try { e.FileName = conflictResolver(e.FileName); }
+                        catch { e.FileName = null; } // 决策异常时保守跳过，绝不静默覆盖
+                    };
+                }
                 if (entries is { Count: > 0 })
                     ex.ExtractFiles(outputDir, entries.ToArray());
                 else
@@ -552,6 +565,30 @@ public static class SevenZipRunner
             var flatList = await ListAsync(flatZip, null);
             var flatNames = flatList.Entries.Select(e => e.Path.Replace('\\', '/')).ToArray();
             log.AppendLine($"single-folder-no-root: ok={flatCreate.Success && flatList.Success} flat={flatNames.Length == 1 && flatNames[0].Equals("keep.txt", StringComparison.OrdinalIgnoreCase)}");
+
+            // 覆盖策略端到端自检：验证 7-Zip SDK FileExists 事件的覆盖 / 跳过 / 重命名回调行为。
+            var conflictDir = Path.Combine(root, "冲突解压");
+            Directory.CreateDirectory(conflictDir);
+            var conflictTarget = Path.Combine(conflictDir, "keep.txt");
+            await File.WriteAllTextAsync(conflictTarget, "OLD", Encoding.UTF8);
+            var conflictZip = Path.Combine(root, "冲突包.zip");
+            await CreateAsync(new CreateOptions(conflictZip, new[] { Path.Combine(packDir, "keep.txt") },
+                "zip", 5, null, null), null, CancellationToken.None);
+
+            var ow = await ExtractAsync(conflictZip, conflictDir, null, null, null, raw => raw);
+            log.AppendLine($"overwrite-policy: ok={ow.Success} replaced={(await File.ReadAllTextAsync(conflictTarget, Encoding.UTF8)) == "keep"}");
+
+            // SevenZipSharp 的 FileExists 对 FileName=null 仍会写原路径，
+            // 因此跳过必须「不把这些条目传给解压」；未预判到的冲突则改写到丢弃文件。
+            await File.WriteAllTextAsync(conflictTarget, "OLD", Encoding.UTF8);
+            var discard = Path.Combine(root, "discard.tmp");
+            var sk = await ExtractAsync(conflictZip, conflictDir, null, null, null, _ => discard);
+            log.AppendLine($"skip-policy: ok={sk.Success} preserved={(await File.ReadAllTextAsync(conflictTarget, Encoding.UTF8)) == "OLD"} discarded={File.Exists(discard)}");
+
+            await File.WriteAllTextAsync(conflictTarget, "OLD", Encoding.UTF8);
+            var renamed = Path.Combine(conflictDir, "keep (2).txt");
+            var rn = await ExtractAsync(conflictZip, conflictDir, null, null, null, _ => renamed);
+            log.AppendLine($"rename-policy: ok={rn.Success} original={(await File.ReadAllTextAsync(conflictTarget, Encoding.UTF8)) == "OLD"} new={(File.Exists(renamed) ? await File.ReadAllTextAsync(renamed, Encoding.UTF8) : "missing") == "keep"}");
         }
         catch (Exception ex)
         {

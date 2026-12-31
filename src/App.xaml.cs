@@ -233,6 +233,7 @@ public partial class App : Application
             report += Environment.NewLine + ChecksumColumnLayout.SelfTest();
             report += Environment.NewLine + ChecksumCommandRouter.SelfTest();
             report += Environment.NewLine + MainWindow.SelfTest();
+            report += Environment.NewLine + ExtractConflictPolicy.SelfTest();
             report += Environment.NewLine + SelfTest();
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "BaleZip_selftest.txt"), report);
         }
