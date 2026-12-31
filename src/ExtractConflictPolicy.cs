@@ -19,19 +19,80 @@ public sealed record ExtractConflictPlan(
 /// </summary>
 public static class ExtractConflictPolicy
 {
-    /// <summary>把压缩包条目相对路径安全地映射到目标目录内；含越界段时返回空串。</summary>
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    /// <summary>返回条目路径不安全的原因；安全时返回空串。</summary>
+    public static string UnsafeReason(string entryPath)
+    {
+        if (string.IsNullOrWhiteSpace(entryPath)) return "空路径";
+        var sep = Path.DirectorySeparatorChar;
+        var normalized = entryPath.Replace('\\', sep).Replace('/', sep);
+        // 在 TrimStart 之前判别根路径、UNC 与盘符绝对路径。
+        if (normalized[0] == sep)
+            return normalized.Length >= 2 && normalized[1] == sep ? "UNC 绝对路径" : "根绝对路径";
+        if (normalized.Length >= 2 && char.IsLetter(normalized[0]) && normalized[1] == ':')
+            return "绝对路径";
+        if (normalized.Contains(':')) return "包含数据流分隔符";
+        var relative = normalized.TrimStart(sep);
+        if (relative.Length == 0) return "空路径";
+        foreach (var segment in relative.Split(sep, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment.EndsWith('.') || segment.EndsWith(' ')) return "结尾带点或空格";
+            if (segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return "包含非法文件名字符";
+            var dot = segment.IndexOf('.');
+            var stem = dot >= 0 ? segment[..dot] : segment;
+            if (ReservedDeviceNames.Contains(stem)) return "保留设备名";
+        }
+        return string.Empty;
+    }
+
+    /// <summary>把压缩包条目相对路径安全地映射到目标目录内；不安全或越界时返回空串。</summary>
     public static string SafeTargetPath(string outputDir, string entryPath)
     {
-        if (string.IsNullOrWhiteSpace(entryPath)) return string.Empty;
-        var relative = entryPath.Replace('\\', Path.DirectorySeparatorChar)
-                                .Replace('/', Path.DirectorySeparatorChar)
-                                .TrimStart(Path.DirectorySeparatorChar);
-        if (relative.Length == 0) return string.Empty;
+        if (UnsafeReason(entryPath).Length > 0) return string.Empty;
+        var sep = Path.DirectorySeparatorChar;
+        var relative = entryPath.Replace('\\', sep).Replace('/', sep).TrimStart(sep);
         var root = Path.GetFullPath(outputDir);
-        var full = Path.GetFullPath(Path.Combine(root, relative));
-        var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                    + Path.DirectorySeparatorChar;
+        string full;
+        try { full = Path.GetFullPath(Path.Combine(root, relative)); }
+        catch { return string.Empty; }
+        var prefix = root.TrimEnd(sep, Path.AltDirectorySeparatorChar) + sep;
         return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? full : string.Empty;
+    }
+
+    /// <summary>判断回调给出的路径是否落在目标目录内（兼容相对路径与绝对路径）。</summary>
+    public static bool IsInsideOutput(string? rawPath, string outputDir)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath)) return false;
+        try
+        {
+            var root = Path.GetFullPath(outputDir).TrimEnd(
+                Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var full = Path.GetFullPath(rawPath!);
+            var prefix = root + Path.DirectorySeparatorChar;
+            return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                || full.Equals(root, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>判断路径是否落在系统临时目录内（用于跳过冲突时的安全丢弃文件）。</summary>
+    public static bool IsInsideTemp(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try
+        {
+            var temp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(
+                Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var full = Path.GetFullPath(path!);
+            return full.StartsWith(temp + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
     }
 
     /// <summary>把 FileExists 事件给的路径统一成目标目录内的绝对大写键。</summary>
@@ -128,7 +189,20 @@ public static class ExtractConflictPolicy
                 == existing;
             var keyOk = NormalizeKey("report.txt", root) == NormalizeKey(existing, root)
                 && NormalizeKey(existing.ToUpperInvariant(), root) == NormalizeKey(existing, root);
-            return $"conflict-policy: blocked={blocked} rename={renameOk} skip={skipOk} overwrite={overwriteOk} key={keyOk}";
+            var unsafeNames = new[]
+            {
+                "../escape.txt", "..\\escape.txt", "C:\\Windows\\evil.txt",
+                "\\\\server\\share\\evil.txt", "/abs/evil.txt",
+                "CON.txt", "sub\\NUL", "COM1.log", "PRN",
+                "a.txt:stream", "trail.", "trail ", "sub\\bad?.txt"
+            };
+            var unsafeBlocked = unsafeNames.All(p => UnsafeReason(p).Length > 0 && SafeTargetPath(root, p).Length == 0);
+            var safeAllowed = SafeTargetPath(root, "中文 目录/文件 (2).txt")
+                .Equals(Path.Combine(root, "中文 目录", "文件 (2).txt"), StringComparison.OrdinalIgnoreCase);
+            var insideOk = IsInsideOutput(Path.Combine(root, "a", "b.txt"), root)
+                && !IsInsideOutput(Path.Combine(Path.GetTempPath(), "outside.txt"), root)
+                && IsInsideTemp(Path.Combine(Path.GetTempPath(), "drop.tmp"));
+            return $"conflict-policy: blocked={blocked} rename={renameOk} skip={skipOk} overwrite={overwriteOk} key={keyOk} unsafe-blocked={unsafeBlocked} safe-allowed={safeAllowed} inside={insideOk}";
         }
         finally
         {

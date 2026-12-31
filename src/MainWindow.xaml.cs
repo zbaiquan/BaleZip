@@ -218,7 +218,14 @@ public sealed partial class MainWindow : Window
         var wanted = selected is { Count: > 0 }
             ? selected.ToList()
             : _allFiles.Select(i => i.FullPath).Where(p => p is not null).Select(p => p!).ToList();
-        var plan = ExtractConflictPolicy.Analyze(wanted, outputDir);
+        // 不安全条目（绝对路径 / 设备名 / ADS / 结尾点空格 / 越界）与重解析点条目不交给解压内核。
+        var reparsePaths = new HashSet<string>(
+            _allFiles.Where(i => i.IsReparsePoint && i.FullPath is not null)
+                     .Select(i => i.FullPath!), StringComparer.OrdinalIgnoreCase);
+        var safeWanted = wanted.Where(e =>
+            !reparsePaths.Contains(e) && ExtractConflictPolicy.SafeTargetPath(outputDir, e).Length > 0).ToList();
+        var rejectedCount = wanted.Count - safeWanted.Count;
+        var plan = ExtractConflictPolicy.Analyze(safeWanted, outputDir);
         ConflictResolution? resolution = null;
         if (plan.Conflicts.Count > 0)
         {
@@ -227,12 +234,12 @@ public sealed partial class MainWindow : Window
         }
         // 选择「跳过」的条目根本不交给解压内核；未预判到的冲突改写到临时丢弃文件，绝不静默覆盖。
         var extractEntries = resolution is null
-            ? wanted
-            : wanted.Where(e =>
+            ? safeWanted
+            : safeWanted.Where(e =>
             {
                 var target = ExtractConflictPolicy.SafeTargetPath(outputDir, e);
-                return target.Length == 0
-                    || !resolution.SkippedTargets.Contains(ExtractConflictPolicy.NormalizeKey(target, outputDir));
+                return target.Length > 0
+                    && !resolution.SkippedTargets.Contains(ExtractConflictPolicy.NormalizeKey(target, outputDir));
             }).ToList();
         var discard = resolution is null
             ? string.Empty
@@ -243,6 +250,7 @@ public sealed partial class MainWindow : Window
                 ? target
                 : discard;
 
+        var before = SnapshotFiles(outputDir);
         SetBusy(true, "解压中…");
         try
         {
@@ -263,7 +271,24 @@ public sealed partial class MainWindow : Window
             }
             if (!result.Success)
             {
-                await ShowErrorAsync("解压失败", result.FriendlyError ?? "未知错误");
+                var written = CountNewFiles(outputDir, before);
+                var reason = result.FriendlyError ?? "未知错误";
+                var content = written > 0
+                    ? $"{reason}。\n\n解压未完成：已写入 {written} 个文件，可能不完整。已写入的文件保留在原处，未自动删除。"
+                    : result.IsCrcError
+                        ? $"{reason}。\n\n解压未完成：部分文件可能不完整，已写入的文件保留在原处，未自动删除。"
+                        : reason;
+                var fail = new ContentDialog
+                {
+                    Title = "解压失败",
+                    Content = content,
+                    PrimaryButtonText = "打开文件夹",
+                    CloseButtonText = "好",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = RootGrid.XamlRoot
+                };
+                if (await fail.ShowAsync() == ContentDialogResult.Primary)
+                    OpenExplorerFolder(outputDir);
                 SetBusy(false, "解压失败");
                 return;
             }
@@ -273,6 +298,8 @@ public sealed partial class MainWindow : Window
             if (resolution is not null)
                 detail.Append("\n\n同名冲突处理：")
                       .Append($"覆盖 {resolution.Overwritten} · 跳过 {resolution.Skipped} · 重命名 {resolution.Renamed}");
+            if (rejectedCount > 0)
+                detail.Append($"\n\n已拒绝 {rejectedCount} 个不安全条目（越界 / 设备名 / 非法字符 / 链接），未写入磁盘");
             if (autoOpen) detail.Append("\n\n已自动打开目标文件夹。");
             var done = new ContentDialog
             {
@@ -300,6 +327,32 @@ public sealed partial class MainWindow : Window
             }
         }
     }
+
+    /// <summary>轻量快照目标目录现有文件（路径 + 大小 + 修改时间），上限 5 万条以免大目录卡顿。</summary>
+    private static Dictionary<string, (long Length, long Ticks)> SnapshotFiles(string dir)
+    {
+        var map = new Dictionary<string, (long, long)>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (!Directory.Exists(dir)) return map;
+            foreach (var path in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            {
+                if (map.Count >= 50000) return map;
+                try
+                {
+                    var info = new FileInfo(path);
+                    map[path] = (info.Length, info.LastWriteTimeUtc.Ticks);
+                }
+                catch { /* ignore single inaccessible file */ }
+            }
+        }
+        catch { /* ignore unreadable directory */ }
+        return map;
+    }
+
+    private static int CountNewFiles(string dir, Dictionary<string, (long Length, long Ticks)> before)
+        => SnapshotFiles(dir).Count(p =>
+            !before.TryGetValue(p.Key, out var old) || old != p.Value);
 
     private sealed record ConflictResolution(
         Dictionary<string, string?> Map,
@@ -805,7 +858,25 @@ public sealed partial class MainWindow : Window
               && ArchiveNameFrom(@"C:\Desktop\idea-2025.3.3-win", false) == "idea-2025.3"
               && ArchiveNameFrom(@"C:\Desktop\report.tar.gz", false) == "report.tar"
               && ArchiveNameFrom(@"C:\Desktop\.gitignore", false) == ".gitignore";
-        return $"archive stem/route: {ok}";
+        var snapDir = Path.Combine(Path.GetTempPath(), "BaleZip-SnapSelfTest-" + Guid.NewGuid().ToString("N")[..8]);
+        var snapOk = false;
+        try
+        {
+            Directory.CreateDirectory(snapDir);
+            var a = Path.Combine(snapDir, "a.txt");
+            var b = Path.Combine(snapDir, "b.txt");
+            File.WriteAllText(a, "1");
+            var before = SnapshotFiles(snapDir);
+            File.WriteAllText(b, "2");
+            var oneNew = CountNewFiles(snapDir, before) == 1;
+            File.WriteAllText(a, "changed-length");
+            var twoNew = CountNewFiles(snapDir, before) == 2;
+            var emptyBefore = SnapshotFiles(Path.Combine(snapDir, "not-exists"));
+            snapOk = oneNew && twoNew && emptyBefore.Count == 0;
+        }
+        catch { snapOk = false; }
+        finally { try { Directory.Delete(snapDir, true); } catch { /* ignore */ } }
+        return $"archive stem/route: {ok}\nsnapshot-delta: ok={snapOk}";
     }
 
     private static string SuggestArchiveName(IReadOnlyList<string> inputs)
@@ -2661,6 +2732,7 @@ public sealed class ArchiveFileItem
         TypeText = entry.IsFolder ? "文件夹" : Classify(Name);
         AttributesText = string.IsNullOrEmpty(entry.Attributes) ? "—" : entry.Attributes;
         MethodText = string.IsNullOrEmpty(entry.Method) ? "—" : entry.Method;
+        IsReparsePoint = entry.IsReparsePoint;
     }
 
     private static string Classify(string name)
@@ -2683,4 +2755,5 @@ public sealed class ArchiveFileItem
     public string TypeText { get; }
     public string AttributesText { get; }
     public string MethodText { get; }
+    public bool IsReparsePoint { get; }
 }

@@ -129,6 +129,7 @@ jobs:
           if ($report -notmatch 'exclude-rules: ok=True only-keep=True' -or $report -notmatch 'verify-after-compress: ok=True' -or $report -notmatch 'single-folder-no-root: ok=True flat=True') { throw 'Exclude / verify / no-root assertions failed' }
           if ($report -notmatch '4k150: inside=True min=True default-kept=True \[970,450 1900x1200\]' -or $report -notmatch '1080p100: inside=True min=True default-kept=n/a') { throw 'Window bounds assertions failed' }
           if ($report -notmatch 'settings path-outside-program-files: True' -or $report -notmatch 'settings portable-marker-guards: True' -or $report -notmatch 'update directory-outside-program-files: True') { throw 'Writable config/update directory assertions failed' }
+          if ($report -notmatch 'conflict-policy: .*unsafe-blocked=True safe-allowed=True inside=True' -or $report -notmatch 'unsafe-entries: ok=True blocked=True safe-kept=True' -or $report -notmatch 'partial-crc: ok=True crc-error=True' -or $report -notmatch 'snapshot-delta: ok=True') { throw 'Path safety / partial failure assertions failed' }
           $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
           Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "BaleZip exited immediately with code $($p.ExitCode)" }

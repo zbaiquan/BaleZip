@@ -16,7 +16,8 @@ public sealed record ArchiveEntry(
     string Crc,
     bool Encrypted,
     bool IsFolder,
-    string Method = "")
+    string Method = "",
+    bool IsReparsePoint = false)
 {
     public string SizeText => SevenZipRunner.FormatSize(Size);
     public string PackedText => SevenZipRunner.FormatSize(PackedSize);
@@ -35,6 +36,7 @@ public sealed record CommandResult(
         FriendlyError is "密码错误" or "需要密码" ||
         StandardOutput.Contains("Wrong password", StringComparison.OrdinalIgnoreCase) ||
         StandardError.Contains("Wrong password", StringComparison.OrdinalIgnoreCase);
+    public bool IsCrcError => FriendlyError == "压缩包损坏（CRC 校验失败）";
 }
 
 public sealed record CreateOptions(
@@ -133,7 +135,8 @@ public static class SevenZipRunner
 
     /// <summary>
     /// 解压；conflictResolver 在目标文件已存在时决定落盘路径（返回原路径=覆盖，返回新路径=重命名，
-    /// 返回 null=跳过）。未指定时沿用 SDK 默认行为（覆盖）。
+    /// 返回 null=跳过）。无论是否提供决策回调，都强制校验落盘路径：越出目标目录或落在系统目录的
+    /// 路径一律改写到临时丢弃文件，绝不静默写到目标目录之外。
     /// </summary>
     public static Task<CommandResult> ExtractAsync(
         string archivePath,
@@ -146,27 +149,68 @@ public static class SevenZipRunner
         => Task.Run(() =>
         {
             EnsureLibrary();
-            Directory.CreateDirectory(outputDir);
+            var root = Path.GetFullPath(outputDir);
+            Directory.CreateDirectory(root);
+            var guardDiscard = Path.Combine(Path.GetTempPath(),
+                "BaleZip-GuardDiscard-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
                 using var ex = new SevenZipExtractor(archivePath, password ?? string.Empty);
                 ex.Extracting += (_, e) => progress?.Report(e.PercentDone);
-                if (conflictResolver is not null)
+                ex.FileExists += (_, e) =>
                 {
-                    ex.FileExists += (_, e) =>
+                    try
                     {
-                        try { e.FileName = conflictResolver(e.FileName); }
-                        catch { e.FileName = null; } // 决策异常时保守跳过，绝不静默覆盖
-                    };
+                        var raw = e.FileName;
+                        if (!ExtractConflictPolicy.IsInsideOutput(raw, root))
+                        {
+                            e.FileName = guardDiscard;
+                            return;
+                        }
+                        var decided = conflictResolver is null ? raw : conflictResolver(raw);
+                        if (decided is null) { e.FileName = guardDiscard; return; }
+                        e.FileName = ExtractConflictPolicy.IsInsideOutput(decided, root)
+                            || ExtractConflictPolicy.IsInsideTemp(decided)
+                            ? decided
+                            : guardDiscard;
+                    }
+                    catch { e.FileName = guardDiscard; } // 决策异常时改写到丢弃文件，绝不静默覆盖
+                };
+                var all = ex.ArchiveFileData.ToArray();
+                var attrByPath = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+                foreach (var fi in all) attrByPath[fi.FileName] = fi.Attributes;
+                bool Unsafe(string path)
+                {
+                    if (ExtractConflictPolicy.UnsafeReason(path).Length > 0) return true;
+                    if (attrByPath.TryGetValue(path, out var attr) && (attr & 0x400u) != 0) return true;
+                    // 相对路径形式（如子目录条目）用文件名兜底匹配属性
+                    var key = path.Replace('/', '\\');
+                    return attrByPath.TryGetValue(key, out attr) && (attr & 0x400u) != 0;
                 }
-                if (entries is { Count: > 0 })
-                    ex.ExtractFiles(outputDir, entries.ToArray());
+                var requested = entries is { Count: > 0 } ? entries.ToList() : null;
+                var hasUnsafe = requested is not null
+                    ? requested.Any(Unsafe)
+                    : all.Any(f => Unsafe(f.FileName));
+                if (hasUnsafe)
+                {
+                    // 恶意条目或链接条目绝不交给内核，只解压过滤后的安全条目。
+                    var safe = requested is not null
+                        ? requested.Where(p => !Unsafe(p)).ToArray()
+                        : all.Where(f => !Unsafe(f.FileName)).Select(f => f.FileName).ToArray();
+                    if (safe.Length > 0) ex.ExtractFiles(root, safe);
+                }
+                else if (requested is not null)
+                    ex.ExtractFiles(root, requested.ToArray());
                 else
-                    ex.ExtractArchive(outputDir);
+                    ex.ExtractArchive(root);
                 progress?.Report(100);
                 return new CommandResult(true, 0, string.Empty, string.Empty, null);
             }
             catch (Exception ex) { return FailExtract(ex, archivePath, password); }
+            finally
+            {
+                try { if (File.Exists(guardDiscard)) File.Delete(guardDiscard); } catch { /* ignore */ }
+            }
         }, ct);
 
     public static Task<CommandResult> CreateAsync(
@@ -298,7 +342,8 @@ public static class SevenZipRunner
             fi.Crc == 0 ? string.Empty : fi.Crc.ToString("X8", CultureInfo.InvariantCulture),
             fi.Encrypted,
             fi.IsDirectory,
-            string.IsNullOrWhiteSpace(fi.Method) ? string.Empty : fi.Method.Trim());
+            string.IsNullOrWhiteSpace(fi.Method) ? string.Empty : fi.Method.Trim(),
+            (fi.Attributes & 0x400u) != 0);
     }
 
     private static string FormatAttributes(uint attr, bool isDirectory)
@@ -309,7 +354,8 @@ public static class SevenZipRunner
         if ((attr & 0x02) != 0) sb.Append('H');
         if ((attr & 0x04) != 0) sb.Append('S');
         if ((attr & 0x20) != 0) sb.Append('A');
-        var rest = attr & ~0x37u;
+        if ((attr & 0x400u) != 0) sb.Append('L');
+        var rest = attr & ~0x437u;
         if (rest != 0) sb.Append('+');
         return sb.ToString();
     }
@@ -612,6 +658,57 @@ public static class SevenZipRunner
             var renamed = Path.Combine(conflictDir, "keep (2).txt");
             var rn = await ExtractAsync(conflictZip, conflictDir, null, null, null, _ => renamed);
             log.AppendLine($"rename-policy: ok={rn.Success} original={(await File.ReadAllTextAsync(conflictTarget, Encoding.UTF8)) == "OLD"} new={(File.Exists(renamed) ? await File.ReadAllTextAsync(renamed, Encoding.UTF8) : "missing") == "keep"}");
+
+            // P0-1 落盘安全：手写含越界 / 设备名 / ADS / 结尾点条目的 ZIP，断言危险条目零落盘。
+            var maliciousZip = Path.Combine(root, "恶意条目.zip");
+            using (var fs = File.Create(maliciousZip))
+            using (var za = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                foreach (var name in new[] { "../escape.txt", "CON.txt", "a.txt:stream.txt", "trail." })
+                {
+                    using var writer = new StreamWriter(za.CreateEntry(name).Open(), Encoding.UTF8);
+                    writer.Write("evil");
+                }
+                using var safeWriter = new StreamWriter(za.CreateEntry("safe.txt").Open(), Encoding.UTF8);
+                safeWriter.Write("safe-content");
+            }
+            var safeOut = Path.Combine(root, "安全解压");
+            var malicious = await ExtractAsync(maliciousZip, safeOut, null, null, null);
+            var blockedOutside = !File.Exists(Path.Combine(root, "escape.txt"))
+                && !File.Exists(Path.Combine(safeOut, "CON.txt"))
+                && !File.Exists(Path.Combine(safeOut, "a.txt:stream.txt"))
+                && !File.Exists(Path.Combine(safeOut, "trail."));
+            var safeKept = File.Exists(Path.Combine(safeOut, "safe.txt"))
+                && await File.ReadAllTextAsync(Path.Combine(safeOut, "safe.txt"), Encoding.UTF8) == "safe-content";
+            log.AppendLine($"unsafe-entries: ok={malicious.Success} blocked={blockedOutside} safe-kept={safeKept}");
+
+            // P0-2 部分成功语义：篡改 CRC 后解压应明确失败，并可统计已写入文件数。
+            var crcZip = Path.Combine(root, "损坏包.zip");
+            using (var fs = File.Create(crcZip))
+            using (var za = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                foreach (var (name, text) in new[] { ("first.txt", "AAAA"), ("second.txt", "BBBB") })
+                {
+                    using var w = new StreamWriter(
+                        za.CreateEntry(name, System.IO.Compression.CompressionLevel.NoCompression).Open(),
+                        Encoding.ASCII);
+                    w.Write(text);
+                }
+            }
+            var raw = await File.ReadAllBytesAsync(crcZip);
+            var needle = Encoding.ASCII.GetBytes("BBBB");
+            var hit = -1;
+            for (var i = 0; i <= raw.Length - needle.Length; i++)
+            {
+                if (Enumerable.Range(0, needle.Length).All(j => raw[i + j] == needle[j])) { hit = i; break; }
+            }
+            if (hit >= 0) raw[hit] = (byte)'C';
+            await File.WriteAllBytesAsync(crcZip, raw);
+            var crcOut = Path.Combine(root, "损坏解压");
+            var crcResult = await ExtractAsync(crcZip, crcOut, null, null, null);
+            var crcWritten = Directory.Exists(crcOut)
+                ? Directory.EnumerateFiles(crcOut, "*", SearchOption.AllDirectories).Count() : 0;
+            log.AppendLine($"partial-crc: ok={!crcResult.Success} crc-error={crcResult.IsCrcError} written={crcWritten}");
         }
         catch (Exception ex)
         {
