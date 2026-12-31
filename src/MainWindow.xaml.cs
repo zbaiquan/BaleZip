@@ -1948,6 +1948,19 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { _ = ShowErrorAsync("打开失败", ex.Message); }
     }
 
+    private void OpenProjectHome()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(UpdateChecker.ProjectPage) { UseShellExecute = true });
+            StatusRight.Text = "已打开项目主页";
+        }
+        catch (Exception ex)
+        {
+            _ = ShowErrorAsync("打开失败", $"无法打开项目主页：{ex.Message}\n地址：{UpdateChecker.ProjectPage}");
+        }
+    }
+
     private void CopyFullPath()
     {
         var selected = FileList.SelectedItems.OfType<ArchiveFileItem>().FirstOrDefault();
@@ -2062,6 +2075,7 @@ public sealed partial class MainWindow : Window
     private void OnMenuChecksum(object sender, RoutedEventArgs e) => ShowChecksumAsync();
     private void OnMenuAbout(object sender, RoutedEventArgs e) => _ = ShowAboutAsync();
     private void OnMenuOpenInstallDir(object sender, RoutedEventArgs e) => OpenInstallDirectory();
+    private void OnMenuProjectHome(object sender, RoutedEventArgs e) => OpenProjectHome();
     private void OnMenuCheckUpdate(object sender, RoutedEventArgs e) => _ = CheckForUpdatesAsync(userInitiated: true);
 
     // ---- 按需更新（不后台常驻、不自动下载） ----------------------------
@@ -2076,7 +2090,7 @@ public sealed partial class MainWindow : Window
             // 临时限流不打扰启动检查；手动检查只给温和提示，不暴露接口与额度细节。
             if (userInitiated)
                 await ShowInfoAsync("检查更新",
-                    $"暂时没能取到更新信息，过一会儿再试就好。\n当前版本：{UpdateChecker.CurrentVersion}");
+                    $"暂时没能取到更新信息，过一会儿再试就好。\n当前版本：{UpdateChecker.CurrentVersion}\n也可从「帮助 → 项目主页 (GitHub)」查看发布页。");
             return;
         }
         catch (Exception ex) { error = ex.Message; }
@@ -2085,7 +2099,7 @@ public sealed partial class MainWindow : Window
         {
             if (userInitiated)
                 await ShowErrorAsync("检查更新失败",
-                    $"无法访问项目发布页：{error}\n可稍后重试，或到 GitHub Release 页面手动下载。");
+                    $"无法访问项目发布页：{error}\n可稍后重试，或前往 {UpdateChecker.ReleasePage} 手动下载。");
             return;
         }
         if (info is null)
@@ -2654,6 +2668,32 @@ public sealed partial class MainWindow : Window
         });
         panel.Children.Add(new TextBlock { Text = $"版本：{version}" });
         panel.Children.Add(new TextBlock { Text = $"压缩内核：{SevenZipRunner.KernelVersion()}调用" });
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"项目主页：{UpdateChecker.ProjectPage}",
+            FontSize = 12,
+            IsTextSelectionEnabled = true,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+        var homeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var openHome = new Button { Content = "打开项目主页" };
+        openHome.Click += (_, _) => OpenProjectHome();
+        var copyHome = new Button { Content = "复制项目地址" };
+        copyHome.Click += (_, _) =>
+        {
+            try
+            {
+                var package = new DataPackage();
+                package.SetText(UpdateChecker.ProjectPage);
+                Clipboard.SetContent(package);
+                StatusRight.Text = "已复制项目地址";
+            }
+            catch { }
+        };
+        homeRow.Children.Add(openHome);
+        homeRow.Children.Add(copyHome);
+        panel.Children.Add(homeRow);
         panel.Children.Add(new TextBlock
         {
             Text = "第三方组件与许可证：随包 THIRD-PARTY-NOTICES.md",

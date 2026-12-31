@@ -117,7 +117,7 @@ jobs:
           if ($report -notmatch 'content-match: True' -or $report -notmatch 'test: ok=True' -or $report -notmatch 'single-extract: ok=True') { throw '7-Zip kernel self-test failed' }
           if ($report -notmatch 'directory-pack: ok=True' -or $report -notmatch 'directory-roundtrip: ok=True nested=nested-file') { throw 'Directory round-trip self-test failed' }
           if ($report -notmatch 'association supported-count: 8' -or $report -notmatch 'association mismatch-detect: True') { throw 'File association status assertions failed' }
-          if ($report -notmatch 'update setup-asset-select: True' -or $report -notmatch 'update reject-insecure-url: True') { throw 'Update checker assertions failed' }
+          if ($report -notmatch 'update setup-asset-select: True' -or $report -notmatch 'update reject-insecure-url: True' -or $report -notmatch 'update project-page: True') { throw 'Update checker assertions failed' }
           if ($report -notmatch 'update rate-limit-body-detect: True' -or $report -notmatch 'update install-cleanup-marker: True') { throw 'Update rate-limit / cache cleanup assertions failed' }
           if ($report -notmatch 'checksum crc32-vector: True' -or $report -notmatch 'checksum sha256-match: True' -or $report -notmatch 'checksum selective-algorithms: True') { throw 'Checksum calculator assertions failed' }
           if ($report -notmatch 'checksum column-bounds: True') { throw 'Checksum column bounds assertion failed' }

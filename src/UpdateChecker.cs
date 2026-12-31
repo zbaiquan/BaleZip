@@ -32,6 +32,7 @@ public sealed class UpdateInfo
 /// </summary>
 public static class UpdateChecker
 {
+    public const string ProjectPage = "https://github.com/zbaiquan/BaleZip";
     public const string ReleasePage = "https://github.com/zbaiquan/BaleZip/releases/latest";
     private const string LatestApi = "https://api.github.com/repos/zbaiquan/BaleZip/releases/latest";
     internal const string InstallMarkerName = "BaleZip-installing.flag";
@@ -337,6 +338,7 @@ public static class UpdateChecker
             lines.Add("update release-parse: EXCEPTION " + ex.Message);
         }
         lines.Add($"update on-demand-only: true");
+        lines.Add($"update project-page: {Uri.TryCreate(ProjectPage, UriKind.Absolute, out var pp) && pp.Scheme == Uri.UriSchemeHttps && ReleasePage.StartsWith(ProjectPage + "/", StringComparison.OrdinalIgnoreCase)}");
         const string rateLimitSample = "{\"message\":\"API rate limit exceeded\"}";
         const string plainSample = "{\"message\":\"Not Found\"}";
         lines.Add($"update rate-limit-body-detect: {IsRateLimitBody(rateLimitSample) && !IsRateLimitBody(plainSample)}");

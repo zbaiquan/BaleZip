@@ -59,6 +59,7 @@
             <MenuBarItem Title="帮助">
                 <MenuFlyoutItem Text="检查更新" Click="OnMenuCheckUpdate" />
                 <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="项目主页 (GitHub)" Click="OnMenuProjectHome" />
                 <MenuFlyoutItem Text="关于 BaleZip" Click="OnMenuAbout" KeyboardAcceleratorTextOverride="F1" />
                 <MenuFlyoutItem Text="打开安装目录" Click="OnMenuOpenInstallDir" />
             </MenuBarItem>
