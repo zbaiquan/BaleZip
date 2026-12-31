@@ -65,7 +65,7 @@ public sealed partial class MainWindow : Window
         FileList.ItemsSource = _visibleFiles;
         ArchiveList.ItemsSource = _recentArchives;
         StatusRight.Text = "就绪";
-        KernelText.Text = "内核：7-Zip SDK 26.06 · 进程内";
+        KernelText.Text = $"内核：{SevenZipRunner.KernelVersion()}";
         UpdatePasswordButton();
         InitializeShellCommands();
         // 右键菜单在窗口刚 Activate 时就会下命令，XamlRoot 尚未就绪会弹不出 ContentDialog；
@@ -2582,7 +2582,7 @@ public sealed partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap
         });
         panel.Children.Add(new TextBlock { Text = $"版本：{version}" });
-        panel.Children.Add(new TextBlock { Text = "压缩内核：7-Zip SDK 26.06 · 进程内调用" });
+        panel.Children.Add(new TextBlock { Text = $"压缩内核：{SevenZipRunner.KernelVersion()}调用" });
         panel.Children.Add(new TextBlock
         {
             Text = "第三方组件与许可证：随包 THIRD-PARTY-NOTICES.md",

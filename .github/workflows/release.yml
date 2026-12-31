@@ -111,6 +111,9 @@ jobs:
           if ($st.ExitCode -ne 0) { throw "Self-test exited with $($st.ExitCode)" }
           $report = Get-Content $reportPath -Raw
           Write-Output $report
+          # 运行时读取的随包 7z.dll 版本必须与 publish 里的实际文件版本一致（升级 dll 时无需改此断言）
+          $dllVersion = (Get-Item 'publish\tools\7z.dll').VersionInfo.FileVersion
+          if ([string]::IsNullOrWhiteSpace($dllVersion) -or $report -notmatch ('kernel-dll-version: ' + [regex]::Escape($dllVersion))) { throw "Kernel dll version display mismatch: expected '$dllVersion'" }
           if ($report -notmatch 'content-match: True' -or $report -notmatch 'test: ok=True' -or $report -notmatch 'single-extract: ok=True') { throw '7-Zip kernel self-test failed' }
           if ($report -notmatch 'directory-pack: ok=True' -or $report -notmatch 'directory-roundtrip: ok=True nested=nested-file') { throw 'Directory round-trip self-test failed' }
           if ($report -notmatch 'association supported-count: 8' -or $report -notmatch 'association mismatch-detect: True') { throw 'File association status assertions failed' }

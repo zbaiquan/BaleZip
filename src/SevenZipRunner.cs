@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -55,8 +56,28 @@ public static class SevenZipRunner
 {
     private static readonly object Gate = new();
     private static bool _libraryReady;
+    private static string? _libraryPath;
 
-    public static string KernelVersion() => "7-Zip SDK 26.06 · 进程内";
+    /// <summary>实际加载的随包 tools\7z.dll 文件版本；读取失败返回 unknown。</summary>
+    public static string KernelDllVersion()
+    {
+        EnsureLibrary();
+        try
+        {
+            var version = FileVersionInfo.GetVersionInfo(_libraryPath!).FileVersion;
+            return string.IsNullOrWhiteSpace(version) ? "unknown" : version.Trim();
+        }
+        catch { return "unknown"; }
+    }
+
+    /// <summary>界面展示用内核文案，版本号取自实际加载的 7z.dll，不写死版本。</summary>
+    public static string KernelVersion()
+    {
+        var version = KernelDllVersion();
+        return version == "unknown"
+            ? "7-Zip SDK · 进程内"
+            : $"7-Zip SDK {version} · 进程内";
+    }
 
     private static void EnsureLibrary()
     {
@@ -72,6 +93,7 @@ public static class SevenZipRunner
             var dll = candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists)
                 ?? throw new FileNotFoundException("找不到 7-Zip SDK 内核 tools\\7z.dll");
             SevenZipBase.SetLibraryPath(dll);
+            _libraryPath = dll;
             _libraryReady = true;
         }
     }
@@ -459,6 +481,7 @@ public static class SevenZipRunner
     public static async Task<string> SelfTestAsync()
     {
         var log = new StringBuilder();
+        log.AppendLine($"kernel-dll-version: {KernelDllVersion()}");
         var root = Path.Combine(Path.GetTempPath(), "BaleZipSelfTest_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(root);
         try
