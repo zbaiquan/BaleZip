@@ -2075,7 +2075,6 @@ public sealed partial class MainWindow : Window
     private void OnMenuChecksum(object sender, RoutedEventArgs e) => ShowChecksumAsync();
     private void OnMenuAbout(object sender, RoutedEventArgs e) => _ = ShowAboutAsync();
     private void OnMenuOpenInstallDir(object sender, RoutedEventArgs e) => OpenInstallDirectory();
-    private void OnMenuProjectHome(object sender, RoutedEventArgs e) => OpenProjectHome();
     private void OnMenuCheckUpdate(object sender, RoutedEventArgs e) => _ = CheckForUpdatesAsync(userInitiated: true);
 
     // ---- 按需更新（不后台常驻、不自动下载） ----------------------------
@@ -2090,7 +2089,7 @@ public sealed partial class MainWindow : Window
             // 临时限流不打扰启动检查；手动检查只给温和提示，不暴露接口与额度细节。
             if (userInitiated)
                 await ShowInfoAsync("检查更新",
-                    $"暂时没能取到更新信息，过一会儿再试就好。\n当前版本：{UpdateChecker.CurrentVersion}\n也可从「帮助 → 项目主页 (GitHub)」查看发布页。");
+                    $"暂时没能取到更新信息，过一会儿再试就好。\n当前版本：{UpdateChecker.CurrentVersion}\n也可从「帮助 → 关于 BaleZip」查看项目主页与发布页。");
             return;
         }
         catch (Exception ex) { error = ex.Message; }
