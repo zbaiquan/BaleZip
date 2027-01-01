@@ -1,7 +1,9 @@
 // BaleZip shell extension (A stage: Windows 11 classic "Show more options" menu).
 //
 // Implements IExplorerCommand + EnumSubCommands so Explorer shows a BaleZip
-// entry with six common quick commands. Registration is done by
+// entry with six context-aware quick commands: compression/checksum for ordinary
+// files and folders, extraction/checksum for selected archives (like 同类压缩软件).
+// Registration is done by
 // Inno Setup (Software\Classes\*\shell\BaleZip -> ExplorerCommandHandler), or
 // later by an MSIX sparse package (windows.fileExplorerContextMenus).
 //
@@ -92,6 +94,70 @@ static std::wstring FirstArchivePath(IShellItemArray* items)
     return out;
 }
 
+// Every selected item must be a supported archive to switch the BaleZip
+// submenu into extraction mode. Mixed selections (archive + ordinary file)
+// keep the compression menu so no selected item is silently ignored.
+static bool IsAllArchives(IShellItemArray* items)
+{
+    if (!items) return false;
+    DWORD count = 0;
+    if (FAILED(items->GetCount(&count)) || count == 0) return false;
+    for (DWORD i = 0; i < count; ++i)
+    {
+        IShellItem* item = nullptr;
+        if (FAILED(items->GetItemAt(i, &item)) || !item) return false;
+        LPWSTR path = nullptr;
+        const bool ok = SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))
+                     && path && IsArchivePath(path);
+        if (path) CoTaskMemFree(path);
+        item->Release();
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static std::wstring ArchiveStem(IShellItemArray* items);
+
+// Display stem for "解压到「stem」\": for a single archive drop compound
+// suffixes such as .tar.gz / .tar.xz / .tar.bz2 as a whole (matching
+// MainWindow.GetArchiveBaseName); fall back to ArchiveStem otherwise.
+static std::wstring ExtractFolderStem(IShellItemArray* items)
+{
+    static const wchar_t* compounds[] = { L".tar.gz", L".tar.xz", L".tar.bz2" };
+    if (items)
+    {
+        DWORD count = 0;
+        if (SUCCEEDED(items->GetCount(&count)) && count == 1)
+        {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(items->GetItemAt(0, &item)) && item)
+            {
+                LPWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
+                {
+                    std::wstring p(path);
+                    CoTaskMemFree(path);
+                    while (!p.empty() && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+                    const size_t slash = p.find_last_of(L"\\/");
+                    std::wstring name = slash == std::wstring::npos ? p : p.substr(slash + 1);
+                    for (const auto* c : compounds)
+                    {
+                        const size_t len = wcslen(c);
+                        if (name.size() > len &&
+                            EqualsAsciiNoCase(name.substr(name.size() - len), c))
+                        {
+                            item->Release();
+                            return name.substr(0, name.size() - len);
+                        }
+                    }
+                }
+                item->Release();
+            }
+        }
+    }
+    return ArchiveStem(items);
+}
+
 static HINSTANCE g_hInst = nullptr;
 static volatile LONG g_dllRef = 0;
 
@@ -180,8 +246,24 @@ static std::wstring ArchiveStem(IShellItemArray* items)
     return out;
 }
 
-static const wchar_t* VerbFor(UINT id)
+// The same six canonical command IDs serve two menus so the registry / GUIDs
+// stay unchanged: extract verbs when all selected items are our archives,
+// compress verbs otherwise.
+static const wchar_t* VerbFor(UINT id, bool archiveMode)
 {
+    if (archiveMode)
+    {
+        switch (id)
+        {
+            case 1: return L"--extract-here";
+            case 2: return L"--extract-smart";
+            case 3: return L"--extract-named";
+            case 4: return L"--extract-browse";
+            case 5: return L"--checksum";
+            case 6: return L"--open";
+            default: return nullptr;
+        }
+    }
     switch (id)
     {
         case 1: return L"--compress-zip";
@@ -196,7 +278,7 @@ static const wchar_t* VerbFor(UINT id)
 
 static HRESULT LaunchBaleZip(UINT id, IShellItemArray* items)
 {
-    const wchar_t* verb = VerbFor(id);
+    const wchar_t* verb = VerbFor(id, IsAllArchives(items));
     if (!verb) return S_OK;
 
     std::vector<std::wstring> paths;
@@ -274,6 +356,21 @@ public:
     {
         std::wstring title;
         if (_id == 0) title = L"BaleZip";
+        else if (IsAllArchives(items))
+        {
+            // 压缩包模式：与 同类压缩软件 一致，优先给出解压入口。
+            const std::wstring stem = ExtractFolderStem(items);
+            switch (_id)
+            {
+                case 1: title = L"\x89e3\x538b\x5230\x6b64\x5904"; break;                    // 解压到此处
+                case 2: title = L"\x667a\x80fd\x89e3\x538b\xff08\x63a8\x8350\xff09"; break;  // 智能解压（推荐）
+                case 3: title = L"\x89e3\x538b\x5230\x300c" + stem + L"\x300d\x5c"; break;  // 解压到「stem」目录
+                case 4: title = L"\x89e3\x538b\x5230\x5176\x4ed6\x6587\x4ef6\x5939..."; break; // 解压到其他文件夹...
+                case 5: title = L"\x6821\x9a8c\x548c\x4fe1\x606f..."; break;                // 校验和信息...
+                case 6: title = L"\x4f7f\x7528 BaleZip \x6253\x5f00"; break;                // 使用 BaleZip 打开
+                default: title = L"BaleZip"; break;
+            }
+        }
         else
         {
             const std::wstring stem = ArchiveStem(items);
@@ -307,13 +404,14 @@ public:
     STDMETHODIMP GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* pCmdState) override
     {
         if (!pCmdState) return E_POINTER;
-        // Only surface the open command for archive files; other file types keep
-        // the five compress/checksum commands and never see a dead "open" entry.
-        // A verb registered under SystemFileAssociations\.<ext> is already
-        // filtered by Explorer to that extension, so a NULL selection (some
-        // ExplorerCommandHandler call sites) must not hide the entry.
+        // Only surface the open command when the selection consists entirely of
+        // supported archives; ordinary files keep the five compress/checksum
+        // commands and never see a dead "open" entry. A verb registered under
+        // SystemFileAssociations\.<ext> is already filtered by Explorer to that
+        // extension, so a NULL selection (some ExplorerCommandHandler call
+        // sites) must not hide the entry.
         *pCmdState = _id == 6
-            ? (!items || !FirstArchivePath(items).empty() ? ECS_ENABLED : ECS_HIDDEN)
+            ? (!items || IsAllArchives(items) ? ECS_ENABLED : ECS_HIDDEN)
             : ECS_ENABLED;
         return S_OK;
     }

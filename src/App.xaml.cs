@@ -42,6 +42,13 @@ public partial class App : Application
     internal const int MinUninstallWindowWidth = 640;
     internal const int MinUninstallWindowHeight = 520;
 
+    /// <summary>右键 shell 扩展可能下发的命令行动词（压缩菜单 + 压缩包解压菜单）。</summary>
+    internal static readonly string[] ShellVerbs =
+    {
+        "--compress-zip", "--compress-7z", "--compress-each", "--new-archive", "--checksum", "--open",
+        "--extract-here", "--extract-smart", "--extract-named", "--extract-browse"
+    };
+
     /// <summary>
     /// 按显示器工作区计算初始窗口位置与物理像素尺寸：默认尺寸不变，尽量在桌面居中；
     /// 仅当工作区不足以容纳时收敛，且不把窗口压得小于程序级最小尺寸。
@@ -179,12 +186,8 @@ public partial class App : Application
         if (_window is MainWindow main)
         {
             var cli = Environment.GetCommandLineArgs();
-            var verbs = new[]
-            {
-                "--compress-zip", "--compress-7z", "--compress-each", "--new-archive", "--checksum", "--open"
-            };
             var verb = cli.Skip(1).FirstOrDefault(a =>
-                verbs.Contains(a, StringComparer.OrdinalIgnoreCase));
+                ShellVerbs.Contains(a, StringComparer.OrdinalIgnoreCase));
             // 右键 shell 扩展把选中的文件 / 文件夹逐个以引号路径传入。
             var paths = cli.Skip(1)
                 .Where(a => !a.StartsWith("--", StringComparison.Ordinal))

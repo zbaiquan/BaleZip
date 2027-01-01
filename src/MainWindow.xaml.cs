@@ -941,11 +941,19 @@ public sealed partial class MainWindow : Window
     /// --new-archive：打开新建压缩包对话框并预填选中项
     /// --checksum：单选压缩包显示包信息 + CRC 完整性；多选 / 普通文件 / 文件夹打开多算法哈希表
     /// --open：只打开（列包）选中的压缩包，不解压、不弹文件选择器
+    /// --extract-here / --extract-smart / --extract-named / --extract-browse：
+    ///   压缩包右键的解压菜单，逐个打开并解压选中的压缩包
     /// </summary>
     public async Task RunShellCommandAsync(string verb, IReadOnlyList<string> paths)
     {
         switch (verb)
         {
+            case "--extract-here":
+            case "--extract-smart":
+            case "--extract-named":
+            case "--extract-browse":
+                await RunShellExtractAsync(verb, paths);
+                break;
             case "--open":
                 var openTarget = paths.FirstOrDefault(p => File.Exists(p) && IsArchivePath(p));
                 if (openTarget is not null) await OpenArchiveAsync(openTarget);
@@ -977,6 +985,56 @@ public sealed partial class MainWindow : Window
                 else
                     await ShowInfoAsync("校验和信息", "没有选中文件。");
                 break;
+        }
+    }
+
+    /// <summary>
+    /// 压缩包右键的解压动词：按选中的压缩包逐个打开并解压。
+    /// 复用 OpenArchiveAsync 与窗口内既有的解压路径，密码、冲突处理、进度窗与
+    /// 智能解压设置全部一致；多选压缩包时每个包都会得到正确结果。
+    /// </summary>
+    private async Task RunShellExtractAsync(string verb, IReadOnlyList<string> paths)
+    {
+        var archives = paths.Where(p => File.Exists(p) && IsArchivePath(p)).ToList();
+        if (archives.Count == 0)
+        {
+            await ShowInfoAsync("无法解压", "请选中 BaleZip 支持的压缩包后再点解压。");
+            return;
+        }
+
+        string? browseDir = null;
+        if (verb == "--extract-browse")
+        {
+            browseDir = await PickExtractFolderAsync();
+            if (browseDir is null) return;
+        }
+
+        foreach (var archive in archives)
+        {
+            await OpenArchiveAsync(archive);
+            // 打开失败、取消或密码对话框取消时 _currentArchive 不会切换到当前包，跳过该项。
+            if (_currentArchive is null ||
+                !string.Equals(Path.GetFullPath(_currentArchive), Path.GetFullPath(archive),
+                    StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var archiveDir = Path.GetDirectoryName(archive)
+                             ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            switch (verb)
+            {
+                case "--extract-here":
+                    await ExtractToFolderAsync(archiveDir);
+                    break;
+                case "--extract-smart":
+                    await ExtractToSmartFolderAsync(archiveDir, GetArchiveBaseName());
+                    break;
+                case "--extract-named":
+                    await ExtractToFolderAsync(UniqueFolder(archiveDir, GetArchiveBaseName()));
+                    break;
+                case "--extract-browse":
+                    await ExtractToFolderAsync(browseDir!);
+                    break;
+            }
         }
     }
 
@@ -1021,7 +1079,14 @@ public sealed partial class MainWindow : Window
         var openPathOk = NormalizeOpenPath("  \"C:\\Users\\me\\a b.zip\"  ") == @"C:\Users\me\a b.zip"
                       && NormalizeOpenPath("   ") == string.Empty
                       && NormalizeOpenPath(null) == string.Empty;
-        return $"archive stem/route: {ok}\nsnapshot-delta: ok={snapOk}\nopen-path: ok={openPathOk}";
+        var shellVerbsOk = App.ShellVerbs.Length == 10
+                        && new[] { "--extract-here", "--extract-smart", "--extract-named", "--extract-browse",
+                                   "--compress-zip", "--open" }
+                            .All(v => App.ShellVerbs.Contains(v))
+                        && IsArchivePath(@"C:\temp\HDTunePro 5.5.zip")
+                        && IsArchivePath(@"C:\temp\data.tar.gz")
+                        && !IsArchivePath(@"C:\temp\notes.txt");
+        return $"archive stem/route: {ok}\nsnapshot-delta: ok={snapOk}\nopen-path: ok={openPathOk}\nshell-verbs: ok={shellVerbsOk}";
     }
 
     private static string SuggestArchiveName(IReadOnlyList<string> inputs)
@@ -1599,7 +1664,7 @@ public sealed partial class MainWindow : Window
         return Path.Combine(parent, $"{name} ({DateTime.Now:HHmmss})");
     }
 
-    private async Task ExtractBrowseAsync()
+    private async Task<string?> PickExtractFolderAsync()
     {
         var picker = new FolderPicker
         {
@@ -1609,8 +1674,14 @@ public sealed partial class MainWindow : Window
         picker.FileTypeFilter.Add("*");
         InitializePicker(picker);
         var folder = await picker.PickSingleFolderAsync();
-        if (folder is null) return;
-        await ExtractToFolderAsync(folder.Path);
+        return folder?.Path;
+    }
+
+    private async Task ExtractBrowseAsync()
+    {
+        var dir = await PickExtractFolderAsync();
+        if (dir is null) return;
+        await ExtractToFolderAsync(dir);
     }
 
     private async Task ExtractToFolderAsync(string outputDir)
