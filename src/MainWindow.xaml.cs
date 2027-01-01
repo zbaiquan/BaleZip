@@ -233,15 +233,20 @@ public sealed partial class MainWindow : Window
         try
         {
             var pass = password;
-            var result = await SevenZipRunner.ListAsync(path, pass);
+            // 大包用独立进度窗 + 取消（与压缩 / 解压同一套），小包沿用状态栏，避免每个包都闪窗。
+            async Task<CommandResult> ListWithProgress(string? pwd) => probe.IsLarge
+                ? await RunOperationAsync("读取压缩包", (p, ct) => SevenZipRunner.ListAsync(path, pwd, ct, p))
+                : await SevenZipRunner.ListAsync(path, pwd);
+            var result = await ListWithProgress(pass);
             if (!result.Success && (result.ExitCode == 2 || result.FriendlyError == "需要密码"))
             {
                 var ask = await AskPasswordAsync("压缩包已加密", Path.GetFileName(path), false);
                 if (!ask.Ok) { SetBusy(false, "已取消"); return; }
                 pass = ask.Password;
-                result = await SevenZipRunner.ListAsync(path, pass);
+                result = await ListWithProgress(pass);
             }
 
+            if (result.Canceled) { SetBusy(false, "已取消"); return; }
             if (!result.Success)
             {
                 await ShowErrorAsync("无法打开压缩包", result.FriendlyError ?? "未知错误");

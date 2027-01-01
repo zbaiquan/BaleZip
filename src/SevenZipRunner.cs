@@ -151,9 +151,14 @@ public static class SevenZipRunner
         }
     }
 
-    public static Task<CommandResult> ListAsync(string archivePath, string? password, CancellationToken ct = default)
+    public static Task<CommandResult> ListAsync(string archivePath, string? password,
+        CancellationToken ct = default, IProgress<OperationProgress>? progress = null)
         => Task.Run(() =>
         {
+            // ZIP / ZIP64 快速通道：只读中央目录即可列包，避免 7-Zip 逐条目 COM 属性调用
+            // 在数万条目上放大成几十万次跨进程调用。失败一律降级到内核。
+            var fast = ZipFastReader.TryList(archivePath, password, progress, ct);
+            if (fast is not null) return fast;
             EnsureLibrary();
             try
             {
@@ -177,7 +182,7 @@ public static class SevenZipRunner
                 return new CommandResult(false, 0, string.Empty, string.Empty, "已取消") { Canceled = true };
             }
             catch (Exception ex) { return Fail(ex); }
-        }, ct);
+        });
 
     public static Task<CommandResult> TestAsync(string archivePath, string? password, CancellationToken ct = default)
         => Task.Run(() =>
@@ -210,6 +215,11 @@ public static class SevenZipRunner
         CancellationToken ct = default)
         => Task.Run(() =>
         {
+            // 选中条目（含内容预览）走 ZIP 快速通道：内核任何提取路径都会先全量取
+            // ArchiveFileData，超大包上等于重复一次「几分钟列包」。失败降级到内核。
+            var fast = ZipFastReader.TryExtract(archivePath, password, entries, outputDir,
+                progress, conflictResolver, ct);
+            if (fast is not null) return fast;
             EnsureLibrary();
             var root = Path.GetFullPath(outputDir);
             Directory.CreateDirectory(root);
@@ -461,7 +471,7 @@ public static class SevenZipRunner
             (fi.Attributes & 0x400u) != 0);
     }
 
-    private static string FormatAttributes(uint attr, bool isDirectory)
+    internal static string FormatAttributes(uint attr, bool isDirectory)
     {
         var sb = new StringBuilder();
         if (isDirectory || (attr & 0x10) != 0) sb.Append('D');
