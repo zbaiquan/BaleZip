@@ -26,8 +26,12 @@ static const CLSID CLSID_BaleZipShell =
 // {D72168A8-2870-49C3-B201-1A0679FD53D7}
 // ExplorerCommandHandler for the top-level "Open with BaleZip" verb. Explorer
 // calls IExplorerCommand::Invoke directly (CreateProcessW in this DLL) instead
-// of going through ShellExecuteEx, which synchronously blocks explorer.exe on
-// large archives before the application process even starts.
+// of going through ShellExecuteEx. Files downloaded from the network carry a
+// Mark-of-the-Web (Zone.Identifier, ZoneId=3); ShellExecuteEx asks the
+// Attachment Manager first and shows the modal "Open File - Security Warning"
+// dialog on Explorer's UI thread, which blocks until the user clicks. Direct
+// COM invocation is how 同类压缩软件's own shell extension (外壳扩展) launches its
+// app, and it does not trigger that dialog.
 static const CLSID CLSID_BaleZipOpenVerb =
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD7 } };
 

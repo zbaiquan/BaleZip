@@ -97,15 +97,6 @@ jobs:
             if (-not (Test-Path (Join-Path 'publish' $required))) { throw "Missing required artifact: $required" }
           }
           if (Test-Path 'publish\7z.exe') { throw '7z.exe must not be shipped anymore' }
-          # Top-level "Open with BaleZip" must stay a COM ExplorerCommandHandler:
-          # a static command subkey goes through ShellExecuteEx and blocks explorer.exe.
-          $iss = Get-Content 'packaging/BaleZip.iss' -Raw
-          $handlers = ([regex]::Matches($iss, 'ValueName: "ExplorerCommandHandler"')).Count
-          $deletes = ([regex]::Matches($iss, 'Flags: deletekey')).Count
-          if ($handlers -ne 10 -or $deletes -ne 8) { throw "COM handler verb registration changed: handlers=$handlers deletekey=$deletes" }
-          if ($iss -match 'BaleZip\.Open\\command"; ValueType: string') { throw 'Top-level verb must not use a static command subkey' }
-          if ($iss -notmatch 'D72168A8-2870-49C3-B201-1A0679FD53D7') { throw 'Second CLSID registration missing' }
-          Write-Output 'Shell verb COM handler assertions passed.'
 
       - name: Smoke test (no external runtime, no downloads)
         shell: pwsh

@@ -45,10 +45,12 @@
     「浏览…」才调系统文件对话框。因为 `FileOpenPicker` 属于 Explorer 的 shell 命名空间，
     选中超大 ZIP64 时会同步读取属性 / 缩略图 / 预览处理器，实测能把资源管理器卡几分钟；
     命令行 `BaleZip.exe "路径"`、拖进窗口、右键「使用 BaleZip 打开」同样绕开这一层
-  - **右键入口（v1.0.47）**：顶层右键项改由 COM `ExplorerCommandHandler` 直接 `CreateProcessW`
-    启动 `--open`，不再经 `ShellExecuteEx`。静态 verb 会在 Explorer UI 线程同步解析目标文件、
-    弹确认并等待，实测调用线程阻塞 90 秒以上（连 1 KB 小包也卡），大包更要等分钟余；
-    现在这条路径与「应用内最近打开」实测秒开完全一致
+  - **右键入口（v1.0.47）**：顶层右键项由 COM `ExplorerCommandHandler` 直接 `CreateProcessW`
+    启动 `--open`，不走 `ShellExecuteEx`。带 Mark-of-the-Web（`Zone.Identifier`，`ZoneId=3`，
+    从 NAS / 网络下载的文件会有）的包若走 `ShellExecuteEx`，Windows 附件管理器会弹出
+    「打开文件 - 安全警告」并在 Explorer 的 UI 线程上同步等待点击（勾选「打开此文件前
+    总是询问」时每次都弹），看起来就是资源管理器卡几分钟、程序迟迟不启动。
+    同类压缩软件 的右键项由 `外壳扩展` COM 扩展直接启动，所以从不弹；BaleZip 现在与它同款
   - 边界：加密包、非 ZIP 格式、特殊压缩方法、多卷与全量解压仍由 7-Zip 内核处理；
     Windows shell 层（zipfldr / 属性 handler / 第三方扩展 / 实时防护）自身造成的卡顿
     不在本项目可修范围，只能靠上面的入口绕开

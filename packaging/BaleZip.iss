@@ -110,11 +110,13 @@ Root: HKA; Subkey: "Software\Classes\BaleZip.Archive\shell\open\command"; ValueT
 ; the whole subtree and leaves no residue.
 ; ExplorerCommandHandler makes Explorer call IExplorerCommand::Invoke in our DLL
 ; (CreateProcessW --open "path") instead of ShellExecuteEx on the archive file.
-; ShellExecuteEx resolves the file through the shell namespace synchronously on
-; the Explorer UI thread; on large ZIP64 archives that path blocked explorer.exe
-; for minutes before BaleZip.exe was even started. The COM route never binds
-; the archive through the shell and is instant. deletekey removes the old
-; command subkey left by earlier versions on upgrade.
+; ShellExecuteEx runs the Attachment Manager first: files with a Mark-of-the-Web
+; (Zone.Identifier, ZoneId=3) show the modal "Open File - Security Warning"
+; dialog on Explorer's UI thread and wait for the user to click, which looks
+; like Explorer hanging and delays the app by minutes when the dialog is shown.
+; Direct COM invocation is how 同类压缩软件's shell extension (外壳扩展) launches its
+; app and does not trigger that dialog. deletekey removes the old command
+; subkey left by earlier versions on upgrade.
 ; ASCII-only MUIVerb keeps this script pure ASCII + CRLF; the COM command
 ; supplies the localized Chinese title via \x escapes in the C++ DLL.
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey

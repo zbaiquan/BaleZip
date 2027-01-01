@@ -1,5 +1,5 @@
-# Optional: keep Windows' built-in zip handler out of Explorer when you
-# right-click a .zip file.
+# Optional (not required): keep Windows' built-in zip handler out of Explorer
+# when you right-click a .zip file.
 #
 # Why this exists:
 #   When a third-party archiver takes over the .zip file association, it
@@ -13,6 +13,13 @@
 #   Measured on a real 25.29 GiB / 55,732 entry ZIP64: explorer.exe pinned a
 #   core (109-190 % of one core) and read ~144 MB/s while the archive was
 #   open, and the right-click menu took seconds to appear.
+#
+#   NOTE: this is extra CPU/IO overhead, not the cause of the minute-long
+#   freeze when opening a downloaded archive. That freeze comes from the
+#   Windows Attachment Manager's "Open File - Security Warning" dialog, shown
+#   for files carrying Zone.Identifier (ZoneId=3) via ShellExecuteEx, waiting
+#   on Explorer's UI thread for a click. BaleZip's COM context-menu entry
+#   launches directly (like 同类压缩软件's 外壳扩展) and does not trigger it.
 #
 #   This script adds that CLSID to the per-user shell extension block list
 #   (HKCU\...\Shell Extensions\Blocked). No administrator rights are needed,
