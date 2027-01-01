@@ -230,20 +230,35 @@ public sealed partial class MainWindow : Window
         // 预检只读 64 KiB，不解压、不遍历条目，非 ZIP 格式会安静降级为「不知道」。
         var probe = ArchiveProbe.Read(path);
         SetBusy(true, probe.IsLarge ? $"正在读取 {probe.EntryCount} 个条目…" : "读取中…");
+        // 先把状态画到界面上再开始重活：否则数万条目时窗口会一直空白，看起来像卡死。
+        await YieldToUiAsync();
+
+        // 大包的进度窗覆盖「列包 → 生成列表 → 填充界面」整个过程。
+        // 只包住内核调用的话，进度窗会在列表真正出现前就关掉（实测只闪现 0.3 秒），
+        // 用户看到的就是「弹出来了又什么都没有，也没有进度条」。
+        ProgressSession? session = null;
         try
         {
             var pass = password;
-            // 大包用独立进度窗 + 取消（与压缩 / 解压同一套），小包沿用状态栏，避免每个包都闪窗。
-            async Task<CommandResult> ListWithProgress(string? pwd) => probe.IsLarge
-                ? await RunOperationAsync("读取压缩包", (p, ct) => SevenZipRunner.ListAsync(path, pwd, ct, p))
-                : await SevenZipRunner.ListAsync(path, pwd);
-            var result = await ListWithProgress(pass);
+
+            async Task<CommandResult> ListAsync(string? pwd)
+            {
+                if (session is null) return await SevenZipRunner.ListAsync(path, pwd);
+                return await SevenZipRunner.ListAsync(path, pwd, session.Token, session.Sink);
+            }
+
+            if (probe.IsLarge) session = new ProgressSession(this, "读取压缩包");
+            var result = await ListAsync(pass);
             if (!result.Success && (result.ExitCode == 2 || result.FriendlyError == "需要密码"))
             {
+                // 密码对话框与进度窗同屏会互相遮挡：先收掉进度窗再问密码。
+                session?.Dispose();
+                session = null;
                 var ask = await AskPasswordAsync("压缩包已加密", Path.GetFileName(path), false);
                 if (!ask.Ok) { SetBusy(false, "已取消"); return; }
                 pass = ask.Password;
-                result = await ListWithProgress(pass);
+                if (probe.IsLarge) session = new ProgressSession(this, "读取压缩包");
+                result = await ListAsync(pass);
             }
 
             if (result.Canceled) { SetBusy(false, "已取消"); return; }
@@ -261,8 +276,14 @@ public sealed partial class MainWindow : Window
             _currentArchive = path;
             _currentPassword = pass;
             _currentArchiveEncrypted = entries.Any(e => e.Encrypted);
+
+            // 视图模型在后台线程构造：4.8 万个条目在 UI 线程构造会把窗口卡成一片空白。
+            session?.Window.SetStage("正在生成列表…");
+            var items = await Task.Run(() => entries.Select(e => new ArchiveFileItem(e)).ToList());
+            await YieldToUiAsync();
+
             // 一次 Reset 通知代替逐条 Add：数万条目时不再让 UI 线程处理数万次集合变更。
-            _allFiles.ReplaceAll(entries.Select(e => new ArchiveFileItem(e)));
+            _allFiles.ReplaceAll(items);
 
             RecordRecentArchive(path);
             foreach (var item in ArchiveList.Items.OfType<ListViewItem>())
@@ -284,6 +305,18 @@ public sealed partial class MainWindow : Window
             await ShowErrorAsync("打开失败", ex.Message);
             SetBusy(false, "出错");
         }
+        finally
+        {
+            session?.Dispose();
+        }
+    }
+
+    /// <summary>把控制权还给 UI 线程一次，让刚设置的状态先画到屏幕上再继续干活。</summary>
+    private Task YieldToUiAsync()
+    {
+        var tcs = new TaskCompletionSource();
+        if (!DispatcherQueue.TryEnqueue(() => tcs.TrySetResult())) tcs.TrySetResult();
+        return tcs.Task;
     }
 
     private async Task ExtractAsync(string outputDir, IReadOnlyList<string>? selected = null)
@@ -2944,6 +2977,15 @@ public sealed partial class MainWindow : Window
 
 public sealed class ArchiveFileItem
 {
+    // 扩展名表放在静态字段里：超大包要构造几万个视图模型，
+    // 每次 Classify 都 new 三个数组会白白制造十几万次分配。
+    private static readonly string[] ImageExts =
+        { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svg" };
+    private static readonly string[] CodeExts =
+        { ".cs", ".js", ".ts", ".css", ".html", ".py", ".cpp", ".c", ".h", ".java", ".go", ".rs", ".json", ".xml" };
+    private static readonly string[] DocExts =
+        { ".pdf", ".txt", ".md", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv" };
+
     public ArchiveFileItem(ArchiveEntry entry)
     {
         Name = Path.GetFileName(entry.Path.TrimEnd('/', '\\'));
@@ -2953,8 +2995,10 @@ public sealed class ArchiveFileItem
         DateText = entry.Modified.Length >= 16 ? entry.Modified[..16] : entry.Modified;
         CrcText = entry.Crc.Length > 8 ? entry.Crc[..8] : entry.Crc;
         LockGlyph = entry.Encrypted ? "\uE72E" : "";
-        IconGlyph = entry.IsFolder ? "\uE8B7" : Classify(Name) == "图片" ? "\uE8B3" : "\uE8A5";
-        TypeText = entry.IsFolder ? "文件夹" : Classify(Name);
+        // 分类只算一次，图标与类型文案共用结果。
+        var type = entry.IsFolder ? "文件夹" : Classify(Name);
+        TypeText = type;
+        IconGlyph = entry.IsFolder ? "\uE8B7" : type == "图片" ? "\uE8B3" : "\uE8A5";
         AttributesText = string.IsNullOrEmpty(entry.Attributes) ? "—" : entry.Attributes;
         MethodText = string.IsNullOrEmpty(entry.Method) ? "—" : entry.Method;
         IsReparsePoint = entry.IsReparsePoint;
@@ -2963,9 +3007,9 @@ public sealed class ArchiveFileItem
     private static string Classify(string name)
     {
         var ext = Path.GetExtension(name).ToLowerInvariant();
-        if (new[] { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svg" }.Contains(ext)) return "图片";
-        if (new[] { ".cs", ".js", ".ts", ".css", ".html", ".py", ".cpp", ".c", ".h", ".java", ".go", ".rs", ".json", ".xml" }.Contains(ext)) return "代码";
-        if (new[] { ".pdf", ".txt", ".md", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv" }.Contains(ext)) return "文档";
+        if (Array.IndexOf(ImageExts, ext) >= 0) return "图片";
+        if (Array.IndexOf(CodeExts, ext) >= 0) return "代码";
+        if (Array.IndexOf(DocExts, ext) >= 0) return "文档";
         return "其他";
     }
 

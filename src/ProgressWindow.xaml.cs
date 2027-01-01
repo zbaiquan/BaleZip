@@ -62,6 +62,17 @@ public sealed partial class ProgressWindow : Window
         catch { /* 窗口已关闭时忽略 */ }
     }
 
+    /// <summary>切换阶段文案（例如「正在生成列表…」）：只改文字，不动进度值。</summary>
+    public void SetStage(string stage)
+    {
+        if (string.IsNullOrEmpty(stage)) return;
+        try
+        {
+            DispatcherQueue.TryEnqueue(() => StageText.Text = stage);
+        }
+        catch { /* 窗口已关闭时忽略 */ }
+    }
+
     /// <summary>复位进度显示（同一个窗口接着跑下一个包时用）。</summary>
     public void Reset()
     {

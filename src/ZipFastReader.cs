@@ -237,12 +237,24 @@ public static class ZipFastReader
                 using var dst = new FileStream(target, FileMode.Create, FileAccess.Write,
                     FileShare.None, 1 << 16);
                 int read;
+                long copied = 0;
+                long lastReport = 0;
                 while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
                 {
                     ct.ThrowIfCancellationRequested();
                     dst.Write(buffer, 0, read);
+                    copied += read;
+                    // 字节口径进度：单个几十 GB 的条目在解压时，进度条必须一路走，
+                    // 不能整段停在 0%（用户看到的就是「卡住了、又没进度」）。
+                    // 每 4 MiB 报一次，免得几十 GB 的读把 UI 消息队列打爆。
+                    if (copied - lastReport >= 4L * 1024 * 1024)
+                    {
+                        lastReport = copied;
+                        progress?.Report(new OperationProgress(
+                            (int)Math.Min(99, (done + copied) * 100 / Math.Max(1, total)), e.Path));
+                    }
                 }
-                done += e.Size;
+                done += copied;
                 progress?.Report(new OperationProgress(
                     (int)Math.Min(100, done * 100 / Math.Max(1, total)), e.Path));
             }
@@ -298,6 +310,13 @@ public static class ZipFastReader
         return v > long.MaxValue ? long.MaxValue : (long)v;
     }
 
+    /// <summary>记录进度回调，用于自检进度是否单调并最终到 100。</summary>
+    private sealed class ProgressRecorder : IProgress<OperationProgress>
+    {
+        public readonly List<int> Percents = new();
+        public void Report(OperationProgress value) => Percents.Add(value.Percent);
+    }
+
     /// <summary>自检：用真实的小 ZIP 与合成 ZIP64 尾部覆盖快速通道与降级路径。</summary>
     public static string SelfTest()
     {
@@ -324,6 +343,18 @@ public static class ZipFastReader
                 && File.Exists(target) && File.ReadAllText(target) == "hello balezip";
             var fallback = TryList(zip, "secret", null, CancellationToken.None) is null;
 
+            // 进度必须单调递增并最终到 100：单个几十 GB 的条目解压时，
+            // 进度条不能整段停在 0%（用户看到的就是「卡住了、又没进度」）。
+            var recorder = new ProgressRecorder();
+            TryExtract(zip, null, new[] { "a.txt" }, outDir, recorder, null, CancellationToken.None);
+            var monotonic = recorder.Percents.Count > 0;
+            for (var i = 1; i < recorder.Percents.Count; i++)
+            {
+                if (recorder.Percents[i] < recorder.Percents[i - 1]) { monotonic = false; break; }
+            }
+            var endsAt100 = recorder.Percents.Count > 0 && recorder.Percents[^1] == 100;
+            var okProgress = monotonic && endsAt100;
+
             // 合成 ZIP64 尾部：只验证目录解析的降级行为（不是合法 ZIP，ZipArchive 不会接管）。
             var z64 = Path.Combine(root, "zip64-tail.zip");
             File.WriteAllBytes(z64, BuildZip64Tail());
@@ -332,6 +363,7 @@ public static class ZipFastReader
             return string.Join(Environment.NewLine,
                 $"zip-fast list: ok={ok} entries={listed?.Entries.Count ?? 0} size={a?.Size ?? 0} crc={(a?.Crc.Length ?? 0) == 8}",
                 $"zip-fast extract: ok={okExtract} bytes={(File.Exists(target) ? new FileInfo(target).Length : 0)}",
+                $"zip-fast progress: ok={okProgress} reports={recorder.Percents.Count} last={(recorder.Percents.Count > 0 ? recorder.Percents[^1] : -1)}",
                 $"zip-fast fallback: password={fallback} zip64-tail={degraded}");
         }
         catch (Exception ex)
