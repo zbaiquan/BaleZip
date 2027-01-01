@@ -1,7 +1,7 @@
 // BaleZip shell extension (A stage: Windows 11 classic "Show more options" menu).
 //
 // Implements IExplorerCommand + EnumSubCommands so Explorer shows a BaleZip
-// entry with five common quick commands. Registration is done by
+// entry with six common quick commands. Registration is done by
 // Inno Setup (Software\Classes\*\shell\BaleZip -> ExplorerCommandHandler), or
 // later by an MSIX sparse package (windows.fileExplorerContextMenus).
 //
@@ -23,15 +23,62 @@
 static const CLSID CLSID_BaleZipShell =
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD6 } };
 
-// Stable canonical names: 0 = parent, 1..5 = subcommands.
-static const GUID kCommandGuids[6] = {
+// Stable canonical names: 0 = parent, 1..6 = subcommands.
+static const GUID kCommandGuids[7] = {
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD6 } },
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD0 } },
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD1 } },
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD2 } },
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD3 } },
-    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD4 } }
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD4 } },
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD5 } }
 };
+
+// Archive extensions we can actually open (kept in sync with FileAssociations.SupportedExtensions).
+// Plain ASCII comparison avoids locale-dependent _wcsicmp behaviour inside explorer.exe.
+static bool EqualsAsciiNoCase(const std::wstring& a, const wchar_t* b)
+{
+    size_t i = 0;
+    for (; i < a.size() && b[i]; ++i)
+    {
+        wchar_t c = a[i], d = b[i];
+        if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+        if (d >= L'A' && d <= L'Z') d = (wchar_t)(d - L'A' + L'a');
+        if (c != d) return false;
+    }
+    return i == a.size() && b[i] == L'\0';
+}
+
+static bool IsArchivePath(const std::wstring& path)
+{
+    static const wchar_t* exts[] =
+        { L".zip", L".7z", L".tar", L".gz", L".xz", L".bz2", L".wim", L".001" };
+    const size_t dot = path.find_last_of(L'.');
+    if (dot == std::wstring::npos) return false;
+    const std::wstring ext = path.substr(dot);
+    for (const auto* e : exts) if (EqualsAsciiNoCase(ext, e)) return true;
+    return false;
+}
+
+// First selected item that is one of our archive types; "Open with BaleZip"
+// only ever needs one path, and must stay hidden for ordinary files/folders.
+static std::wstring FirstArchivePath(IShellItemArray* items)
+{
+    if (!items) return L"";
+    DWORD count = 0;
+    if (FAILED(items->GetCount(&count)) || count == 0) return L"";
+    IShellItem* item = nullptr;
+    if (FAILED(items->GetItemAt(0, &item)) || !item) return L"";
+    std::wstring out;
+    LPWSTR path = nullptr;
+    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
+    {
+        if (IsArchivePath(path)) out = path;
+        CoTaskMemFree(path);
+    }
+    item->Release();
+    return out;
+}
 
 static HINSTANCE g_hInst = nullptr;
 static volatile LONG g_dllRef = 0;
@@ -130,6 +177,7 @@ static const wchar_t* VerbFor(UINT id)
         case 3: return L"--compress-each";
         case 4: return L"--new-archive";
         case 5: return L"--checksum";
+        case 6: return L"--open";
         default: return nullptr;
     }
 }
@@ -140,7 +188,14 @@ static HRESULT LaunchBaleZip(UINT id, IShellItemArray* items)
     if (!verb) return S_OK;
 
     std::vector<std::wstring> paths;
-    if (items)
+    if (id == 6)
+    {
+        // "Open with BaleZip" forwards exactly one archive; never launch with a
+        // long list of unrelated files appended to the command line.
+        const std::wstring only = FirstArchivePath(items);
+        if (!only.empty()) paths.push_back(only);
+    }
+    else if (items)
     {
         IEnumShellItems* penum = nullptr;
         if (SUCCEEDED(items->EnumItems(&penum)) && penum)
@@ -217,6 +272,7 @@ public:
                 case 3: title = L"\x538b\x7f29\x4e3a\x72ec\x7acb\x7684\"\x538b\x7f29\x6587\x4ef6/\x6587\x4ef6\x5939\x540d.zip\""; break; // 压缩为独立的"压缩文件/文件夹名.zip"
                 case 4: title = L"\x65b0\x5efa\x538b\x7f29\x5305 (BaleZip)..."; break;       // 新建压缩包
                 case 5: title = L"\x6821\x9a8c\x548c\x4fe1\x606f..."; break;               // 校验和信息
+                case 6: title = L"\x4f7f\x7528 BaleZip \x6253\x5f00"; break;               // 使用 BaleZip 打开
                 default: title = L"BaleZip"; break;
             }
         }
@@ -233,13 +289,17 @@ public:
     STDMETHODIMP GetCanonicalName(GUID* pguidCommandName) override
     {
         if (!pguidCommandName) return E_POINTER;
-        *pguidCommandName = kCommandGuids[_id < 6 ? _id : 0];
+        *pguidCommandName = kCommandGuids[_id < 7 ? _id : 0];
         return S_OK;
     }
-    STDMETHODIMP GetState(IShellItemArray*, BOOL, EXPCMDSTATE* pCmdState) override
+    STDMETHODIMP GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* pCmdState) override
     {
         if (!pCmdState) return E_POINTER;
-        *pCmdState = ECS_ENABLED;
+        // Only surface the open command for archive files; other file types keep
+        // the five compress/checksum commands and never see a dead "open" entry.
+        *pCmdState = _id == 6
+            ? (FirstArchivePath(items).empty() ? ECS_HIDDEN : ECS_ENABLED)
+            : ECS_ENABLED;
         return S_OK;
     }
     STDMETHODIMP Invoke(IShellItemArray* items, IBindCtx*) override
@@ -287,7 +347,7 @@ public:
     {
         if (!pUICommand) return E_POINTER;
         ULONG fetched = 0;
-        while (fetched < celt && _index < 5)
+        while (fetched < celt && _index < 6)
         {
             CCommand* c = new (std::nothrow) CCommand(_index + 1);
             if (!c) { if (pceltFetched) *pceltFetched = fetched; return E_OUTOFMEMORY; }
@@ -300,8 +360,8 @@ public:
     }
     STDMETHODIMP Skip(ULONG celt) override
     {
-        _index = (_index + celt > 5) ? 5 : _index + celt;
-        return _index >= 5 ? S_FALSE : S_OK;
+        _index = (_index + celt > 6) ? 6 : _index + celt;
+        return _index >= 6 ? S_FALSE : S_OK;
     }
     STDMETHODIMP Reset() override { _index = 0; return S_OK; }
     STDMETHODIMP Clone(IEnumExplorerCommand** ppEnum) override

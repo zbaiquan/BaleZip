@@ -181,7 +181,7 @@ public partial class App : Application
             var cli = Environment.GetCommandLineArgs();
             var verbs = new[]
             {
-                "--compress-zip", "--compress-7z", "--compress-each", "--new-archive", "--checksum"
+                "--compress-zip", "--compress-7z", "--compress-each", "--new-archive", "--checksum", "--open"
             };
             var verb = cli.Skip(1).FirstOrDefault(a =>
                 verbs.Contains(a, StringComparer.OrdinalIgnoreCase));
@@ -234,6 +234,8 @@ public partial class App : Application
             report += Environment.NewLine + ChecksumCommandRouter.SelfTest();
             report += Environment.NewLine + MainWindow.SelfTest();
             report += Environment.NewLine + ExtractConflictPolicy.SelfTest();
+            report += Environment.NewLine + ArchiveProbe.SelfTest();
+            report += Environment.NewLine + BatchObservableCollection<int>.SelfTest();
             report += Environment.NewLine + SelfTest();
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "BaleZip_selftest.txt"), report);
         }

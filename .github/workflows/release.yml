@@ -131,6 +131,8 @@ jobs:
           if ($report -notmatch 'settings path-outside-program-files: True' -or $report -notmatch 'settings portable-marker-guards: True' -or $report -notmatch 'update directory-outside-program-files: True') { throw 'Writable config/update directory assertions failed' }
           if ($report -notmatch 'conflict-policy: .*unsafe-blocked=True safe-allowed=True inside=True' -or $report -notmatch 'unsafe-entries: ok=True blocked=True safe-kept=True' -or $report -notmatch 'partial-crc: ok=True crc-error=True' -or $report -notmatch 'snapshot-delta: ok=True') { throw 'Path safety / partial failure assertions failed' }
           if ($report -notmatch 'cancel-create: canceled=True success=False no-file=True' -or $report -notmatch 'cancel-extract: canceled=True success=False written=0') { throw 'Cancel semantics assertions failed' }
+          if ($report -notmatch 'archive-probe standard-zip: is-zip=True zip64=False entries=2' -or $report -notmatch 'archive-probe zip64: is-zip=True zip64=True entries=55732 cd-size=3898 cd-offset=100' -or $report -notmatch 'archive-probe large-threshold: large=True usable=True' -or $report -notmatch 'archive-probe non-zip: is-zip=False entries=0' -or $report -notmatch 'archive-probe oversized-cd: usable=False') { throw 'Archive probe assertions failed' }
+          if ($report -notmatch 'batch-collection: count=50000 events=1') { throw 'Batch collection assertion failed' }
           $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
           Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "BaleZip exited immediately with code $($p.ExitCode)" }
@@ -153,6 +155,12 @@ jobs:
           if ($op.HasExited) { throw 'BaleZip exited immediately when opened with an archive path' }
           Stop-Process -Id $op.Id -Force
           Write-Output 'Smoke test OK: command-line archive open started.'
+          # "Open with BaleZip" context menu routes through the --open verb.
+          $oop = Start-Process -FilePath $exe -WorkingDirectory $wd -ArgumentList ('--open "' + $sample + '"') -PassThru
+          Start-Sleep -Seconds 6
+          if ($oop.HasExited) { throw 'BaleZip exited immediately with --open verb' }
+          Stop-Process -Id $oop.Id -Force
+          Write-Output 'Smoke test OK: --open verb started.'
           # Right-click quick compress verb: two files must become one real, readable ZIP.
           $qdir = Join-Path $env:TEMP 'BaleZip_quick_smoke'
           Remove-Item $qdir -Recurse -Force -ErrorAction SilentlyContinue

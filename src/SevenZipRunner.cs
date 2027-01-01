@@ -159,12 +159,22 @@ public static class SevenZipRunner
             {
                 using var ex = new SevenZipExtractor(archivePath, password ?? string.Empty);
                 var packedSizes = TryReadZipPackedSizes(archivePath);
-                var entries = ex.ArchiveFileData.Select(fi => ToEntry(fi, packedSizes)).ToList();
+                // 逐条目检查取消：超大包（数万条目）列包期间不再只能干等。
+                var entries = new List<ArchiveEntry>();
+                foreach (var fi in ex.ArchiveFileData)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    entries.Add(ToEntry(fi, packedSizes));
+                }
                 return new CommandResult(true, 0, string.Empty, string.Empty, null)
                 {
                     Entries = entries,
                     PackedSize = ex.PackedSize
                 };
+            }
+            catch (OperationCanceledException)
+            {
+                return new CommandResult(false, 0, string.Empty, string.Empty, "已取消") { Canceled = true };
             }
             catch (Exception ex) { return Fail(ex); }
         }, ct);
@@ -466,8 +476,9 @@ public static class SevenZipRunner
     }
 
     /// <summary>
-    /// SevenZipSharp 的 ArchiveFileInfo 不暴露每条目压缩后大小；对标准 ZIP 只读解析中央目录补齐，
-    /// ZIP64 / 多卷 / 非 ZIP 格式返回空表，列显示为「—」，不修改源文件。
+    /// SevenZipSharp 的 ArchiveFileInfo 不暴露每条目压缩后大小；对 ZIP 只读解析中央目录补齐。
+    /// 用 ArchiveProbe 定位目录（含 ZIP64 EOCD 的真实偏移），并限制一次性读入上限，
+    /// 避免超大包把整个中央目录塞进内存；失败则列显示为「—」，不修改源文件。
     /// </summary>
     private static Dictionary<string, long> TryReadZipPackedSizes(string archivePath)
     {
@@ -475,43 +486,51 @@ public static class SevenZipRunner
         try
         {
             if (!archivePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) return map;
+            var probe = ArchiveProbe.Read(archivePath);
+            if (!probe.CentralDirectoryUsable) return map;
             using var fs = File.OpenRead(archivePath);
-            var len = fs.Length;
-            if (len < 22) return map;
-            var tailLen = (int)Math.Min(len, 65557);
-            var tail = new byte[tailLen];
-            fs.Seek(len - tailLen, SeekOrigin.Begin);
-            fs.ReadExactly(tail);
-            var eocd = -1;
-            for (var i = tail.Length - 22; i >= 0; i--)
-            {
-                if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06)
-                {
-                    eocd = i;
-                    break;
-                }
-            }
-            if (eocd < 0) return map;
-            var total = BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(eocd + 10));
-            var cdSize = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(eocd + 12));
-            var cdOffset = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(eocd + 16));
-            if (total == 0xFFFF || cdSize == 0xFFFFFFFF || cdOffset == 0xFFFFFFFF) return map;
-            if ((long)cdOffset + cdSize > len) return map;
-            fs.Seek(cdOffset, SeekOrigin.Begin);
-            var cd = new byte[cdSize];
+            fs.Seek(probe.CentralDirectoryOffset, SeekOrigin.Begin);
+            var cd = new byte[(int)probe.CentralDirectorySize];
             fs.ReadExactly(cd);
             var pos = 0;
-            for (var n = 0; n < total; n++)
+            for (long n = 0; n < probe.EntryCount && pos + 46 <= cd.Length; n++)
             {
-                if (pos + 46 > cd.Length || BinaryPrimitives.ReadUInt32LittleEndian(cd.AsSpan(pos)) != 0x02014B50) break;
-                var packed = BinaryPrimitives.ReadUInt32LittleEndian(cd.AsSpan(pos + 20));
+                if (BinaryPrimitives.ReadUInt32LittleEndian(cd.AsSpan(pos)) != 0x02014B50) break;
+                var packed = (long)BinaryPrimitives.ReadUInt32LittleEndian(cd.AsSpan(pos + 20));
+                var uncomp = BinaryPrimitives.ReadUInt32LittleEndian(cd.AsSpan(pos + 24));
                 var nameLen = BinaryPrimitives.ReadUInt16LittleEndian(cd.AsSpan(pos + 28));
                 var extraLen = BinaryPrimitives.ReadUInt16LittleEndian(cd.AsSpan(pos + 30));
                 var commentLen = BinaryPrimitives.ReadUInt16LittleEndian(cd.AsSpan(pos + 32));
+                var localOff = BinaryPrimitives.ReadUInt32LittleEndian(cd.AsSpan(pos + 42));
                 var next = pos + 46 + nameLen + extraLen + commentLen;
                 if (next > cd.Length) break;
+                // ZIP64 extra (0x0001) 按「原始大小 / 压缩后 / 本地头偏移」顺序存放
+                // 那些在 32 位字段里被写成 0xFFFFFFFF 的真实 64 位值。
+                if (packed == 0xFFFFFFFF || uncomp == 0xFFFFFFFF || localOff == 0xFFFFFFFF)
+                {
+                    var ep = pos + 46 + nameLen;
+                    var extraEnd = ep + extraLen;
+                    while (ep + 4 <= extraEnd)
+                    {
+                        var hid = BinaryPrimitives.ReadUInt16LittleEndian(cd.AsSpan(ep));
+                        var hsz = BinaryPrimitives.ReadUInt16LittleEndian(cd.AsSpan(ep + 2));
+                        var body = ep + 4;
+                        if (body + hsz > extraEnd) break;
+                        if (hid == 0x0001)
+                        {
+                            var q = body;
+                            if (uncomp == 0xFFFFFFFF && q + 8 <= body + hsz) q += 8;
+                            if (packed == 0xFFFFFFFF && q + 8 <= body + hsz)
+                            {
+                                var raw = BinaryPrimitives.ReadUInt64LittleEndian(cd.AsSpan(q));
+                                packed = raw > long.MaxValue ? long.MaxValue : (long)raw;
+                            }
+                        }
+                        ep = body + hsz;
+                    }
+                }
                 var name = Encoding.UTF8.GetString(cd, pos + 46, nameLen).Replace('\\', '/').TrimStart('/');
-                if (packed != 0xFFFFFFFF && packed > 0 && name.Length > 0) map[name] = packed;
+                if (packed > 0 && name.Length > 0) map[name] = packed;
                 pos = next;
             }
         }

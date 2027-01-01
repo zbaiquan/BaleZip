@@ -22,8 +22,8 @@ namespace BaleZip;
 
 public sealed partial class MainWindow : Window
 {
-    private readonly ObservableCollection<ArchiveFileItem> _allFiles = new();
-    private readonly ObservableCollection<ArchiveFileItem> _visibleFiles = new();
+    private readonly BatchObservableCollection<ArchiveFileItem> _allFiles = new();
+    private readonly BatchObservableCollection<ArchiveFileItem> _visibleFiles = new();
     private readonly ObservableCollection<string> _recentArchives = new();
     private string _filter = "全部文件";
     private string? _currentArchive;
@@ -226,7 +226,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        SetBusy(true, "读取中…");
+        // 列包前只读尾部预检：大包先给出规模提示，避免界面看起来像死机。
+        // 预检只读 64 KiB，不解压、不遍历条目，非 ZIP 格式会安静降级为「不知道」。
+        var probe = ArchiveProbe.Read(path);
+        SetBusy(true, probe.IsLarge ? $"正在读取 {probe.EntryCount} 个条目…" : "读取中…");
         try
         {
             var pass = password;
@@ -253,8 +256,8 @@ public sealed partial class MainWindow : Window
             _currentArchive = path;
             _currentPassword = pass;
             _currentArchiveEncrypted = entries.Any(e => e.Encrypted);
-            _allFiles.Clear();
-            foreach (var e in entries) _allFiles.Add(new ArchiveFileItem(e));
+            // 一次 Reset 通知代替逐条 Add：数万条目时不再让 UI 线程处理数万次集合变更。
+            _allFiles.ReplaceAll(entries.Select(e => new ArchiveFileItem(e)));
 
             RecordRecentArchive(path);
             foreach (var item in ArchiveList.Items.OfType<ListViewItem>())
@@ -265,6 +268,7 @@ public sealed partial class MainWindow : Window
             var total = entries.Sum(e => e.Size);
             ArchiveMeta.Text = $"{entries.Count} 项 · {SevenZipRunner.FormatSize(total)}" +
                                (result.PackedSize > 0 ? $" · 压缩后 {SevenZipRunner.FormatSize(result.PackedSize)}" : "") +
+                               (probe.IsZip64 ? " · ZIP64" : "") +
                                (_currentArchiveEncrypted ? " · 已加密" : "");
 
             ApplyFilter();
@@ -890,11 +894,17 @@ public sealed partial class MainWindow : Window
     /// --compress-each：每个选中项各自打成一个「名字.zip」
     /// --new-archive：打开新建压缩包对话框并预填选中项
     /// --checksum：单选压缩包显示包信息 + CRC 完整性；多选 / 普通文件 / 文件夹打开多算法哈希表
+    /// --open：只打开（列包）选中的压缩包，不解压、不弹文件选择器
     /// </summary>
     public async Task RunShellCommandAsync(string verb, IReadOnlyList<string> paths)
     {
         switch (verb)
         {
+            case "--open":
+                var openTarget = paths.FirstOrDefault(p => File.Exists(p) && IsArchivePath(p));
+                if (openTarget is not null) await OpenArchiveAsync(openTarget);
+                else await ShowInfoAsync("无法打开", "请选中一个 BaleZip 支持的压缩包后再点「使用 BaleZip 打开」。");
+                break;
             case "--compress-zip":
             case "--compress-7z":
                 await QuickCompressAsync(paths, verb == "--compress-zip" ? "zip" : "7z", false);
@@ -1571,13 +1581,15 @@ public sealed partial class MainWindow : Window
     private void ApplyFilter()
     {
         var query = SearchBox.Text.Trim();
-        _visibleFiles.Clear();
+        var shown = new List<ArchiveFileItem>();
         foreach (var item in _allFiles)
         {
             if (_filter != "全部文件" && item.TypeText != _filter) continue;
             if (query.Length > 0 && !item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
-            _visibleFiles.Add(item);
+            shown.Add(item);
         }
+        // 同样压成一次 Reset 通知：搜索 / 筛选在大包上不再逐条刷新列表。
+        _visibleFiles.ReplaceAll(shown);
         StatusText.Text = _currentArchive is null ? "就绪" : $"{_visibleFiles.Count} 项";
         ExtractButton.IsEnabled = !_busy && _visibleFiles.Count > 0 && _currentArchive is not null;
         PreviewButton.IsEnabled = !_busy && _visibleFiles.Count > 0 && _currentArchive is not null;
