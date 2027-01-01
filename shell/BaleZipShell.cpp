@@ -209,12 +209,32 @@ static std::wstring ArchiveStem(IShellItemArray* items)
             while (!p.empty() && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
             const size_t slash = p.find_last_of(L"\\/");
             std::wstring name = slash == std::wstring::npos ? p : p.substr(slash + 1);
-            SFGAOF attrs = 0;
-            // Folder names may contain dots (e.g. idea-2025.3.3-win); do not strip them.
-            if (FAILED(item->GetAttributes(SFGAO_FOLDER, &attrs)) || !(attrs & SFGAO_FOLDER))
+            // Use filesystem attributes instead of shell SFGAO_FOLDER: .zip files are
+            // exposed as compressed folders and report SFGAO_FOLDER, which used to
+            // keep the extension and produce "压缩为\"mysql.zip.zip\"".
+            // Folders keep dots in their names (e.g. idea-2025.3.3-win).
+            const DWORD fa = GetFileAttributesW(p.c_str());
+            const bool isFolder = fa != INVALID_FILE_ATTRIBUTES && (fa & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if (!isFolder)
             {
-                const size_t dot = name.find_last_of(L'.');
-                if (dot != std::wstring::npos && dot > 0) name = name.substr(0, dot);
+                // Drop compound archive suffixes as a whole (foo.tar.gz -> foo).
+                static const wchar_t* compounds[] = { L".tar.gz", L".tar.xz", L".tar.bz2" };
+                bool stripped = false;
+                for (const auto* c : compounds)
+                {
+                    const size_t len = wcslen(c);
+                    if (name.size() > len && EqualsAsciiNoCase(name.substr(name.size() - len), c))
+                    {
+                        name = name.substr(0, name.size() - len);
+                        stripped = true;
+                        break;
+                    }
+                }
+                if (!stripped)
+                {
+                    const size_t dot = name.find_last_of(L'.');
+                    if (dot != std::wstring::npos && dot > 0) name = name.substr(0, dot);
+                }
             }
             if (!name.empty()) out = name;
         }
