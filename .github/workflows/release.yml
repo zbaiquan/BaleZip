@@ -134,6 +134,7 @@ jobs:
           if ($report -notmatch 'archive-probe standard-zip: is-zip=True zip64=False entries=2' -or $report -notmatch 'archive-probe zip64: is-zip=True zip64=True entries=55732 cd-size=3898 cd-offset=100' -or $report -notmatch 'archive-probe large-threshold: large=True usable=True' -or $report -notmatch 'archive-probe non-zip: is-zip=False entries=0' -or $report -notmatch 'archive-probe oversized-cd: usable=False') { throw 'Archive probe assertions failed' }
           if ($report -notmatch 'batch-collection: count=50000 events=1') { throw 'Batch collection assertion failed' }
           if ($report -notmatch 'zip-fast list: ok=True entries=3 size=13 crc=True' -or $report -notmatch 'zip-fast extract: ok=True bytes=13' -or $report -notmatch 'zip-fast fallback: password=True zip64-tail=True') { throw 'ZIP fast path assertions failed' }
+          if ($report -notmatch 'open-path: ok=True') { throw 'Open path normalization assertion failed' }
           $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
           Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "BaleZip exited immediately with code $($p.ExitCode)" }

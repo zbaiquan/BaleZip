@@ -977,7 +977,10 @@ public sealed partial class MainWindow : Window
         }
         catch { snapOk = false; }
         finally { try { Directory.Delete(snapDir, true); } catch { /* ignore */ } }
-        return $"archive stem/route: {ok}\nsnapshot-delta: ok={snapOk}";
+        var openPathOk = NormalizeOpenPath("  \"C:\\Users\\me\\a b.zip\"  ") == @"C:\Users\me\a b.zip"
+                      && NormalizeOpenPath("   ") == string.Empty
+                      && NormalizeOpenPath(null) == string.Empty;
+        return $"archive stem/route: {ok}\nsnapshot-delta: ok={snapOk}\nopen-path: ok={openPathOk}";
     }
 
     private static string SuggestArchiveName(IReadOnlyList<string> inputs)
@@ -1383,7 +1386,82 @@ public sealed partial class MainWindow : Window
         InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
     }
 
-    private async void OnOpenClick(object sender, RoutedEventArgs e) => await OpenArchivePickerAsync();
+    private async void OnOpenClick(object sender, RoutedEventArgs e) => await OpenArchiveEntryAsync();
+
+    /// <summary>
+    /// 打开入口：默认用纯文本路径框，不经过系统 FileOpenPicker。
+    /// FileOpenPicker 属于 Explorer 的 shell 命名空间，选中超大 ZIP64 时 shell 会同步读取
+    /// 属性 handler / 缩略图 / 预览处理器，可能让文件对话框与 explorer.exe 卡几分钟；
+    /// 粘贴路径、命令行直开、拖进窗口或右键「Open with BaleZip」都绕开这一层。
+    /// </summary>
+    private async Task OpenArchiveEntryAsync()
+    {
+        var box = new StackPanel { Spacing = 10 };
+        box.Children.Add(new TextBlock
+        {
+            Text = "粘贴或输入压缩包完整路径后点「打开」。大包建议用这种方式：系统文件对话框会读取文件属性与缩略图，超大压缩包可能连带卡住资源管理器。",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 13
+        });
+        var pathBox = new TextBox
+        {
+            Header = "压缩包路径",
+            PlaceholderText = @"C:\Users\...\symbolic.zip",
+            IsSpellCheckEnabled = false
+        };
+        await TryFillPathFromClipboardAsync(pathBox);
+        box.Children.Add(pathBox);
+        box.Children.Add(new TextBlock
+        {
+            Text = "也可以把压缩包拖进窗口、用命令行 BaleZip.exe \"路径\"，或右键「Open with BaleZip」。",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 11,
+            Opacity = 0.75
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "打开压缩包",
+            PrimaryButtonText = "打开",
+            SecondaryButtonText = "浏览…",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            Content = box,
+            XamlRoot = RootGrid.XamlRoot
+        };
+        var choice = await dialog.ShowAsync();
+        // 「浏览…」保留原来的系统文件对话框，只是不再是默认路径。
+        if (choice == ContentDialogResult.Secondary) { await OpenArchivePickerAsync(); return; }
+        if (choice != ContentDialogResult.Primary) return;
+        var path = NormalizeOpenPath(pathBox.Text);
+        if (path.Length == 0 || !File.Exists(path))
+        {
+            await ShowErrorAsync("找不到文件", path.Length == 0 ? "请输入压缩包完整路径。" : path);
+            return;
+        }
+        await OpenArchiveAsync(path);
+    }
+
+    /// <summary>去掉复制路径常见的首尾空白与成对引号，不改动路径本身。</summary>
+    internal static string NormalizeOpenPath(string? raw)
+    {
+        var s = (raw ?? string.Empty).Trim();
+        if (s.Length >= 2 && s[0] == '"' && s[^1] == '"') s = s[1..^1].Trim();
+        return s;
+    }
+
+    private static async Task TryFillPathFromClipboardAsync(TextBox pathBox)
+    {
+        try
+        {
+            var pkg = Clipboard.GetContent();
+            if (!pkg.Contains(StandardDataFormats.Text)) return;
+            var text = await pkg.GetTextAsync();
+            var p = NormalizeOpenPath(text);
+            if (p.Length > 0 && File.Exists(p)) pathBox.Text = p;
+        }
+        catch { /* 剪贴板不可用 / 无权限时保持空白 */ }
+    }
 
     private async Task OpenArchivePickerAsync()
     {
@@ -2167,7 +2245,7 @@ public sealed partial class MainWindow : Window
 
     // ---- 菜单事件（统一入口，命令复用既有实现） ------------------------
 
-    private void OnMenuOpen(object sender, RoutedEventArgs e) => _ = OpenArchivePickerAsync();
+    private void OnMenuOpen(object sender, RoutedEventArgs e) => _ = OpenArchiveEntryAsync();
     private void OnMenuNew(object sender, RoutedEventArgs e) => _ = NewArchivePickerAsync();
     private void OnMenuCloseArchive(object sender, RoutedEventArgs e) => CloseArchive();
     private void OnMenuOpenLocation(object sender, RoutedEventArgs e) => OpenArchiveLocation();
