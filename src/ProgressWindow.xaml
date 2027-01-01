@@ -1,0 +1,59 @@
+<Window
+    x:Class="BaleZip.ProgressWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="BaleZip">
+
+    <Grid x:Name="Root" MinWidth="420" MinHeight="240">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题栏 -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,16,0"
+              Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE8B7;" FontSize="16"
+                          Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                <TextBlock Text="BaleZip" FontSize="13" FontWeight="SemiBold" />
+                <TextBlock x:Name="OperationText" Text="处理中" FontSize="11" Margin="8,0,0,0"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 进度主体 -->
+        <StackPanel Grid.Row="1" Padding="20,20,20,12" Spacing="12">
+            <Grid>
+                <TextBlock x:Name="PercentText" Text="0%" FontSize="34" FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+                <TextBlock x:Name="ElapsedText" Text="已用时 00:00"
+                           HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                           FontSize="12"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </Grid>
+
+            <ProgressBar x:Name="Progress" Minimum="0" Maximum="100" Value="0" Height="8" />
+
+            <StackPanel Spacing="4">
+                <TextBlock x:Name="StageText" Text="正在准备…" FontSize="12"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="FileText" Text="" FontSize="12"
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- 底部：取消 -->
+        <Grid Grid.Row="2" Padding="20,0,20,16">
+            <TextBlock x:Name="HintText"
+                       Text="取消会在当前文件处理完后生效"
+                       FontSize="11" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            <Button x:Name="CancelButton" Content="取消"
+                    HorizontalAlignment="Right" MinWidth="88"
+                    Click="OnCancelClick" />
+        </Grid>
+    </Grid>
+</Window>

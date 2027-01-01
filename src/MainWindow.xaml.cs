@@ -30,7 +30,6 @@ public sealed partial class MainWindow : Window
     private string? _currentPassword;
     private bool _currentArchiveEncrypted;
     private bool _busy;
-    private int _progressGeneration;
     private (string Verb, IReadOnlyList<string> Paths)? _pendingShell;
     private ChecksumWindow? _checksumWindow;
     private UISettings? _uiSettings;
@@ -102,28 +101,95 @@ public sealed partial class MainWindow : Window
                path.EndsWith(".tar.xz", StringComparison.OrdinalIgnoreCase);
     }
 
-    private IProgress<int> MakeProgress(string label)
+    /// <summary>
+    /// 压缩 / 解压进度会话：弹出独立的进度窗（百分比 + 当前文件 + 已用时 + 取消），
+    /// 同时把进度同步到状态栏的细进度条。取消令牌由会话持有，
+    /// 内核在条目边界处中止，操作结束后会话失效，迟到回调不再改界面。
+    /// </summary>
+    private sealed class ProgressSession : IDisposable
     {
-        // 捕捉当前操作代号：压缩结束后在途的 100% 回调可能才排到 UI 队列，
-        // 若不拦截会把复位后的状态栏又写回「压缩中…」+ 满格进度条。
-        var generation = _progressGeneration;
-        return new Progress<int>(pct =>
+        private readonly MainWindow _owner;
+        private readonly string _label;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly DelegateProgress<OperationProgress> _sink;
+        private int _shownPercent;
+        private bool _active = true;
+
+        public ProgressWindow Window { get; }
+        public CancellationToken Token => _cts.Token;
+        public IProgress<OperationProgress> Sink => _sink;
+
+        public ProgressSession(MainWindow owner, string label)
         {
-            DispatcherQueue.TryEnqueue(() =>
+            _owner = owner;
+            _label = label;
+            Window = new ProgressWindow(label);
+            App.PlaceCentered(Window, 520, 300, 420, 250);
+            Window.Activate();
+            Window.CancelRequested += () =>
             {
-                if (generation != _progressGeneration || !_busy) return;
-                Progress.Visibility = Visibility.Visible;
-                Progress.Value = pct;
-                StatusRight.Text = $"{label} {pct}%";
-                StatusText.Text = $"{label}中…";
-            });
-        });
+                try { _cts.Cancel(); } catch { /* 已释放 */ }
+            };
+            _sink = new DelegateProgress<OperationProgress>(p => owner.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_active) return;
+                // 进度条只增不减：内核的字节百分比偶尔会回落，界面不能跟着倒退。
+                if (p.Percent < _shownPercent) return;
+                _shownPercent = p.Percent;
+                Window.Report(p.Percent, p.CurrentFile);
+                owner.Progress.Visibility = Visibility.Visible;
+                owner.Progress.Value = p.Percent;
+                owner.StatusRight.Text = $"{label} {p.Percent}%";
+                owner.StatusText.Text = $"{label}中…";
+            }));
+        }
+
+        /// <summary>重置进度显示（同一窗口接着跑下一个包时用）。</summary>
+        public void Reset()
+        {
+            _shownPercent = 0;
+            Window.Reset();
+        }
+
+        public void Dispose()
+        {
+            _active = false;
+            Window.Finish();
+            try { Window.Close(); } catch { /* ignore */ }
+            _cts.Dispose();
+        }
+    }
+
+    private sealed class DelegateProgress<T> : IProgress<T>
+    {
+        private readonly Action<T> _handler;
+        public DelegateProgress(Action<T> handler) => _handler = handler;
+        public void Report(T value) => _handler(value);
+    }
+
+    /// <summary>
+    /// 统一的压缩 / 解压执行入口：拉起进度窗、执行内核、把取消令牌接进去。
+    /// 内核返回 Canceled 时不做失败弹窗，由调用方按「用户取消」口径收尾。
+    /// </summary>
+    private async Task<CommandResult> RunOperationAsync(
+        string label,
+        Func<IProgress<OperationProgress>, CancellationToken, Task<CommandResult>> operation,
+        ProgressSession? reuse = null)
+    {
+        var session = reuse ?? new ProgressSession(this, label);
+        try
+        {
+            return await operation(session.Sink, session.Token);
+        }
+        finally
+        {
+            if (reuse is null) session.Dispose();
+        }
     }
 
     private void SetBusy(bool value, string status)
     {
         _busy = value;
-        if (!value) _progressGeneration++; // 作废本次操作所有在途进度回调
         OpenButton.IsEnabled = !value;
         NewButton.IsEnabled = !value;
         ExtractButton.IsEnabled = !value && _visibleFiles.Count > 0 && _currentArchive is not null;
@@ -258,16 +324,26 @@ public sealed partial class MainWindow : Window
 
             if (extractEntries.Count > 0)
             {
-                result = await SevenZipRunner.ExtractAsync(
-                    _currentArchive, outputDir, _currentPassword, extractEntries, MakeProgress("解压"), resolver);
+                result = await RunOperationAsync("解压", (p, ct) => SevenZipRunner.ExtractAsync(
+                    _currentArchive, outputDir, _currentPassword, extractEntries, p, resolver, ct));
                 if (!result.Success && result.IsWrongPassword)
                 {
                     var ask = await AskPasswordAsync("密码不正确", "请重新输入解压密码", false);
                     if (!ask.Ok) { SetBusy(false, "已取消"); return; }
                     _currentPassword = ask.Password;
-                    result = await SevenZipRunner.ExtractAsync(
-                        _currentArchive, outputDir, _currentPassword, extractEntries, MakeProgress("解压"), resolver);
+                    result = await RunOperationAsync("解压", (p, ct) => SevenZipRunner.ExtractAsync(
+                        _currentArchive, outputDir, _currentPassword, extractEntries, p, resolver, ct));
                 }
+            }
+            if (result.Canceled)
+            {
+                var doneFiles = CountNewFiles(outputDir, before);
+                SetBusy(false, "已取消");
+                await ShowInfoAsync("已取消解压",
+                    doneFiles > 0
+                        ? $"已取消解压，已写入 {doneFiles} 个文件（保留在原处，未自动删除）。"
+                        : "已取消解压，未写入任何文件。");
+                return;
             }
             if (!result.Success)
             {
@@ -544,15 +620,20 @@ public sealed partial class MainWindow : Window
             CleanPreviewDir();
             Directory.CreateDirectory(PreviewRoot);
             var rel = item.FullPath ?? item.Name;
-            var result = await SevenZipRunner.ExtractAsync(
-                _currentArchive, PreviewRoot, _currentPassword, new[] { rel }, null);
+            var result = await RunOperationAsync("解压预览", (p, ct) => SevenZipRunner.ExtractAsync(
+                _currentArchive, PreviewRoot, _currentPassword, new[] { rel }, p, null, ct));
             if (!result.Success && result.IsWrongPassword)
             {
                 var ask = await AskPasswordAsync("密码不正确", "请重新输入预览密码", false);
                 if (!ask.Ok) { SetBusy(false, "已取消"); return; }
                 _currentPassword = ask.Password;
-                result = await SevenZipRunner.ExtractAsync(
-                    _currentArchive, PreviewRoot, _currentPassword, new[] { rel }, null);
+                result = await RunOperationAsync("解压预览", (p, ct) => SevenZipRunner.ExtractAsync(
+                    _currentArchive, PreviewRoot, _currentPassword, new[] { rel }, p, null, ct));
+            }
+            if (result.Canceled)
+            {
+                SetBusy(false, "已取消");
+                return;
             }
             if (!result.Success)
             {
@@ -737,13 +818,18 @@ public sealed partial class MainWindow : Window
         SetBusy(true, "压缩中…");
         try
         {
-            var result = await SevenZipRunner.CreateAsync(
+            var result = await RunOperationAsync("压缩", (p, ct) => SevenZipRunner.CreateAsync(
                 new CreateOptions(archivePath, finalInputs, format, level, password, volume,
                     BuildExcludePatterns(), s.SingleFolderNoRoot),
-                MakeProgress("压缩"), CancellationToken.None);
+                p, ct));
             // 先复位 busy / 进度条，再弹任何对话框，否则「压缩完成」与「压缩中…」会同时出现，
             // 且后续 OpenArchiveAsync 会被 _busy 挡住。
-            SetBusy(false, result.Success ? "压缩完成" : "压缩失败");
+            SetBusy(false, result.Success ? "压缩完成" : result.Canceled ? "已取消" : "压缩失败");
+            if (result.Canceled)
+            {
+                await ShowInfoAsync("已取消压缩", "已取消，未生成压缩包（半成品已清理）。");
+                return;
+            }
             if (!result.Success)
             {
                 await ShowErrorAsync("压缩失败", result.FriendlyError ?? "未知错误");
@@ -928,12 +1014,17 @@ public sealed partial class MainWindow : Window
             {
                 var quickLevel = AppSettings.Current.DefaultCompressionLevel switch
                     { 0 => 1, 1 => 5, 2 => 7, _ => 9 };
-                var result = await SevenZipRunner.CreateAsync(
+                var result = await RunOperationAsync("压缩", (p, ct) => SevenZipRunner.CreateAsync(
                     new CreateOptions(archivePath, ins, format, quickLevel, null, null,
                         BuildExcludePatterns(), AppSettings.Current.SingleFolderNoRoot),
-                    MakeProgress("压缩"), CancellationToken.None);
+                    p, ct));
                 // 先复位 busy 再弹任何对话框，避免「压缩完成」与进度条并存。
-                SetBusy(false, result.Success ? "压缩完成" : "压缩失败");
+                SetBusy(false, result.Success ? "压缩完成" : result.Canceled ? "已取消" : "压缩失败");
+                if (result.Canceled)
+                {
+                    await ShowInfoAsync("已取消压缩", "已取消，未生成压缩包（半成品已清理）。");
+                    return;
+                }
                 if (!result.Success)
                 {
                     await ShowErrorAsync("压缩失败", result.FriendlyError ?? "未知错误");

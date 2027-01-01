@@ -23,6 +23,9 @@ public sealed record ArchiveEntry(
     public string PackedText => SevenZipRunner.FormatSize(PackedSize);
 }
 
+/// <summary>压缩 / 解压过程中的进度快照：百分比（0-100）+ 当前处理的条目名。</summary>
+public sealed record OperationProgress(int Percent, string CurrentFile);
+
 public sealed record CommandResult(
     bool Success,
     int ExitCode,
@@ -32,6 +35,8 @@ public sealed record CommandResult(
 {
     public List<ArchiveEntry> Entries { get; init; } = new();
     public long PackedSize { get; init; }
+    /// <summary>用户主动取消：内核已中止，不算失败，也不再报告 100%。</summary>
+    public bool Canceled { get; init; }
     public bool IsWrongPassword =>
         FriendlyError is "密码错误" or "需要密码" ||
         StandardOutput.Contains("Wrong password", StringComparison.OrdinalIgnoreCase) ||
@@ -100,6 +105,52 @@ public static class SevenZipRunner
         }
     }
 
+    /// <summary>
+    /// 进度汇总器：字节口径（已读字节 / 总字节）与条目口径（已完成条目数）各留一份，
+    /// 合并成单调不回退的百分比。7-Zip SDK 的字节百分比偶尔先跳到 100 再回落，
+    /// 这里用「只增不减」抹平，避免界面上的进度条倒退。
+    /// </summary>
+    private sealed class ProgressTracker
+    {
+        private readonly IProgress<OperationProgress>? _sink;
+        private int _bytePercent = -1;
+        private int _filePercent;
+        private int _lastPercent;
+        private string _currentFile = string.Empty;
+
+        public ProgressTracker(IProgress<OperationProgress>? sink) => _sink = sink;
+
+        /// <summary>字节口径更新（压缩 / 解压过程中按字节推进）。</summary>
+        public void ReportBytes(int percent)
+        {
+            if (percent > _bytePercent) _bytePercent = percent;
+            Emit(null);
+        }
+
+        /// <summary>条目口径更新：顺带刷新「当前处理的文件」名。</summary>
+        public void ReportFile(int percent, string? file)
+        {
+            if (percent > _filePercent) _filePercent = percent;
+            Emit(file);
+        }
+
+        /// <summary>强制置为完成（仅在未取消时调用）。</summary>
+        public void ReportDone(string? file = null)
+        {
+            if (!string.IsNullOrEmpty(file)) _currentFile = file;
+            _lastPercent = 100;
+            _sink?.Report(new OperationProgress(100, _currentFile));
+        }
+
+        private void Emit(string? file)
+        {
+            if (!string.IsNullOrEmpty(file)) _currentFile = file;
+            var p = _bytePercent >= 0 ? _bytePercent : _filePercent;
+            if (p > _lastPercent) _lastPercent = p;
+            _sink?.Report(new OperationProgress(Math.Clamp(_lastPercent, 0, 100), _currentFile));
+        }
+    }
+
     public static Task<CommandResult> ListAsync(string archivePath, string? password, CancellationToken ct = default)
         => Task.Run(() =>
         {
@@ -137,13 +188,14 @@ public static class SevenZipRunner
     /// 解压；conflictResolver 在目标文件已存在时决定落盘路径（返回原路径=覆盖，返回新路径=重命名，
     /// 返回 null=跳过）。无论是否提供决策回调，都强制校验落盘路径：越出目标目录或落在系统目录的
     /// 路径一律改写到临时丢弃文件，绝不静默写到目标目录之外。
+    /// progress 报告百分比与当前条目名；ct 被取消时中止解压并返回 Canceled 结果。
     /// </summary>
     public static Task<CommandResult> ExtractAsync(
         string archivePath,
         string outputDir,
         string? password,
         IReadOnlyList<string>? entries,
-        IProgress<int>? progress,
+        IProgress<OperationProgress>? progress,
         Func<string, string?>? conflictResolver = null,
         CancellationToken ct = default)
         => Task.Run(() =>
@@ -155,8 +207,18 @@ public static class SevenZipRunner
                 "BaleZip-GuardDiscard-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
+                if (ct.IsCancellationRequested)
+                    return new CommandResult(false, 0, string.Empty, string.Empty, "已取消") { Canceled = true };
+                var tracker = new ProgressTracker(progress);
+                var canceled = false;
                 using var ex = new SevenZipExtractor(archivePath, password ?? string.Empty);
-                ex.Extracting += (_, e) => progress?.Report(e.PercentDone);
+                ex.Extracting += (_, e) => tracker.ReportBytes(e.PercentDone);
+                // 每开始写一个条目就检查一次取消：内核在条目边界处中止，已写出的文件保留。
+                ex.FileExtractionStarted += (_, e) =>
+                {
+                    if (ct.IsCancellationRequested) { e.Cancel = true; canceled = true; }
+                    tracker.ReportFile(e.PercentDone, e.FileInfo.FileName);
+                };
                 ex.FileExists += (_, e) =>
                 {
                     try
@@ -203,7 +265,9 @@ public static class SevenZipRunner
                     ex.ExtractFiles(root, requested.ToArray());
                 else
                     ex.ExtractArchive(root);
-                progress?.Report(100);
+                if (canceled)
+                    return new CommandResult(false, 0, string.Empty, string.Empty, "已取消") { Canceled = true };
+                tracker.ReportDone();
                 return new CommandResult(true, 0, string.Empty, string.Empty, null);
             }
             catch (Exception ex) { return FailExtract(ex, archivePath, password); }
@@ -211,17 +275,21 @@ public static class SevenZipRunner
             {
                 try { if (File.Exists(guardDiscard)) File.Delete(guardDiscard); } catch { /* ignore */ }
             }
-        }, ct);
+            // 取消令牌只在委托内部检查：预先取消也要走完流程并返回 Canceled，
+            // 而不是让 Task.Run 直接抛 OperationCanceledException。
+        });
 
     public static Task<CommandResult> CreateAsync(
         CreateOptions options,
-        IProgress<int>? progress,
+        IProgress<OperationProgress>? progress,
         CancellationToken ct = default)
         => Task.Run(() =>
         {
             EnsureLibrary();
             try
             {
+                if (ct.IsCancellationRequested)
+                    return new CommandResult(false, 0, string.Empty, string.Empty, "已取消") { Canceled = true };
                 var dir = Path.GetDirectoryName(options.ArchivePath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
@@ -243,7 +311,15 @@ public static class SevenZipRunner
                     // For zip we split the finished archive afterwards instead.
                     VolumeSize = !isZip && volume > 0 ? volume : 0
                 };
-                compressor.Compressing += (_, e) => progress?.Report(e.PercentDone);
+                var tracker = new ProgressTracker(progress);
+                var canceled = false;
+                compressor.Compressing += (_, e) => tracker.ReportBytes(e.PercentDone);
+                // 每开始压一个条目就检查一次取消：内核在条目边界处中止。
+                compressor.FileCompressionStarted += (_, e) =>
+                {
+                    if (ct.IsCancellationRequested) { e.Cancel = true; canceled = true; }
+                    tracker.ReportFile(e.PercentDone, e.FileName);
+                };
 
                 // CompressFiles 只吃文件路径，传文件夹会漏内容 / 报错。
                 // 用 FileDictionary 展开目录并保留包内相对路径，文件与文件夹可混选。
@@ -254,14 +330,43 @@ public static class SevenZipRunner
                 compressor.CompressFileDictionary(dict, baseName, options.Password ?? string.Empty);
 
                 var produced = volume > 0 ? baseName : options.ArchivePath;
+                if (canceled)
+                {
+                    // 取消后留下的是半成品，绝不能让用户拿到一个坏掉的压缩包。
+                    DeletePartialArchive(produced);
+                    return new CommandResult(false, 0, string.Empty, string.Empty, "已取消") { Canceled = true };
+                }
                 if (volume > 0 && isZip && File.Exists(produced))
                     SplitIntoVolumes(produced, volume);
 
-                progress?.Report(100);
+                tracker.ReportDone();
                 return new CommandResult(true, 0, string.Empty, string.Empty, null);
             }
             catch (Exception ex) { return Fail(ex); }
-        }, ct);
+            // 同上：取消在委托内部处理，预先取消返回 Canceled 而非抛异常。
+        });
+
+    /// <summary>删除取消压缩留下的半成品：本体 + .001/.002… 分卷。只按固定后缀匹配，不碰别的文件。</summary>
+    private static void DeletePartialArchive(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { /* ignore */ }
+        try
+        {
+            var dir = Path.GetDirectoryName(path) ?? string.Empty;
+            var stem = Path.GetFileName(path);
+            if (dir.Length == 0 || !Directory.Exists(dir)) return;
+            foreach (var file in Directory.EnumerateFiles(dir, stem + ".*"))
+            {
+                var suffix = Path.GetFileName(file)[stem.Length..];
+                if (suffix.Length == 4 && suffix[0] == '.'
+                    && suffix[1..].All(char.IsDigit))
+                {
+                    try { File.Delete(file); } catch { /* ignore */ }
+                }
+            }
+        }
+        catch { /* ignore */ }
+    }
 
     /// <summary>包内条目名 -> 磁盘文件绝对路径；目录递归展开，重名自动加 (2)。</summary>
     private static Dictionary<string, string> BuildFileDictionary(
@@ -709,6 +814,22 @@ public static class SevenZipRunner
             var crcWritten = Directory.Exists(crcOut)
                 ? Directory.EnumerateFiles(crcOut, "*", SearchOption.AllDirectories).Count() : 0;
             log.AppendLine($"partial-crc: ok={!crcResult.Success} crc-error={crcResult.IsCrcError} written={crcWritten}");
+
+            // 取消语义：预先取消应直接判定为 Canceled，不算失败，也不留下压缩包。
+            var cancelArchive = Path.Combine(root, "取消测试.zip");
+            using (var cts = new CancellationTokenSource())
+            {
+                cts.Cancel();
+                var canceledCreate = await CreateAsync(new CreateOptions(
+                    cancelArchive, new[] { srcFile }, "zip", 5, null, null), null, cts.Token);
+                log.AppendLine($"cancel-create: canceled={canceledCreate.Canceled} success={canceledCreate.Success} no-file={!File.Exists(cancelArchive)}");
+
+                var cancelOut = Path.Combine(root, "取消解压");
+                var canceledExtract = await ExtractAsync(firstVolume, cancelOut, "P@ssw0rd!", null, null, null, cts.Token);
+                var cancelWritten = Directory.Exists(cancelOut)
+                    ? Directory.EnumerateFiles(cancelOut, "*", SearchOption.AllDirectories).Count() : 0;
+                log.AppendLine($"cancel-extract: canceled={canceledExtract.Canceled} success={canceledExtract.Success} written={cancelWritten}");
+            }
         }
         catch (Exception ex)
         {
