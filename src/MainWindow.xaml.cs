@@ -64,13 +64,21 @@ public sealed partial class MainWindow : Window
         FileList.ItemsSource = _visibleFiles;
         ArchiveList.ItemsSource = _recentArchives;
         StatusRight.Text = "就绪";
-        KernelText.Text = $"内核：{SevenZipRunner.KernelVersion()}";
+        // 7z.dll 冷加载挪到窗口 Loaded 后的线程池：ZIP / ZIP64 快速列包根本不用内核，
+        // 从资源管理器 / Shell 关联启动时先把首屏画出来，不把内核加载放在关键路径上。
+        KernelText.Text = "内核：7-Zip SDK · 进程内";
         UpdatePasswordButton();
         InitializeShellCommands();
         // 右键菜单在窗口刚 Activate 时就会下命令，XamlRoot 尚未就绪会弹不出 ContentDialog；
         // 统一排队到 Loaded 之后再执行。
         RootGrid.Loaded += (_, _) =>
         {
+            // 首屏已就绪后再解析 7z.dll 版本并回填状态栏（后台线程，不阻塞打开流程）。
+            _ = Task.Run(() =>
+            {
+                var kernel = SevenZipRunner.KernelVersion();
+                DispatcherQueue.TryEnqueue(() => KernelText.Text = $"内核：{kernel}");
+            });
             if (_pendingShell is not null)
             {
                 var pending = _pendingShell.Value;
