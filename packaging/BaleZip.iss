@@ -74,6 +74,11 @@ Name: "{autoprograms}\Uninstall BaleZip"; Filename: "{app}\BaleZip.exe"; Paramet
 Root: HKA; Subkey: "Software\Classes\CLSID\{{D72168A8-2870-49C3-B201-1A0679FD53D6}"; ValueType: string; ValueName: ""; ValueData: "BaleZip Shell Extension"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\CLSID\{{D72168A8-2870-49C3-B201-1A0679FD53D6}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\BaleZipShell.dll"
 Root: HKA; Subkey: "Software\Classes\CLSID\{{D72168A8-2870-49C3-B201-1A0679FD53D6}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
+; Second CLSID: the same DLL, but its class factory returns the single "--open"
+; IExplorerCommand (id 6). Used by the top-level "Open with BaleZip" verb below.
+Root: HKA; Subkey: "Software\Classes\CLSID\{{D72168A8-2870-49C3-B201-1A0679FD53D7}"; ValueType: string; ValueName: ""; ValueData: "BaleZip Open Verb"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\CLSID\{{D72168A8-2870-49C3-B201-1A0679FD53D7}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\BaleZipShell.dll"
+Root: HKA; Subkey: "Software\Classes\CLSID\{{D72168A8-2870-49C3-B201-1A0679FD53D7}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
 ; Files and folders: a static verb that hands the menu over to the COM command above.
 Root: HKA; Subkey: "Software\Classes\*\shell\BaleZip"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D6}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Directory\shell\BaleZip"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D6}"; Flags: uninsdeletekey
@@ -98,34 +103,49 @@ Root: HKA; Subkey: "Software\Classes\BaleZip.Archive"; ValueType: string; ValueN
 Root: HKA; Subkey: "Software\Classes\BaleZip.Archive\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Assets\BaleZip.ico"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\BaleZip.Archive\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""; Flags: uninsdeletekey
 
-; "Open with BaleZip": a plain verb on our own supported extensions, so the
-; classic context menu offers viewing the archive without extracting it.
+; "Open with BaleZip": a verb on our own supported extensions, so the classic
+; context menu offers viewing the archive without extracting it.
 ; SystemFileAssociations adds a verb only; it never writes UserChoice or takes
 ; over the default app. The key is marked uninsdeletekey, so uninstall removes
-; the whole subtree (including the command subkey) and leaves no residue.
-; ASCII-only MUIVerb to keep this script pure ASCII + CRLF; the COM submenu
+; the whole subtree and leaves no residue.
+; ExplorerCommandHandler makes Explorer call IExplorerCommand::Invoke in our DLL
+; (CreateProcessW --open "path") instead of ShellExecuteEx on the archive file.
+; ShellExecuteEx resolves the file through the shell namespace synchronously on
+; the Explorer UI thread; on large ZIP64 archives that path blocked explorer.exe
+; for minutes before BaleZip.exe was even started. The COM route never binds
+; the archive through the shell and is instant. deletekey removes the old
+; command subkey left by earlier versions on upgrade.
+; ASCII-only MUIVerb keeps this script pure ASCII + CRLF; the COM command
 ; supplies the localized Chinese title via \x escapes in the C++ DLL.
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\BaleZip.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BaleZip.exe,0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\BaleZip.Open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\BaleZip.Open"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D7}"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\BaleZip.Open\command"; ValueType: none; Flags: deletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\BaleZip.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BaleZip.exe,0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\BaleZip.Open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\BaleZip.Open"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D7}"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\BaleZip.Open\command"; ValueType: none; Flags: deletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\BaleZip.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BaleZip.exe,0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\BaleZip.Open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\BaleZip.Open"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D7}"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\BaleZip.Open\command"; ValueType: none; Flags: deletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\BaleZip.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BaleZip.exe,0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\BaleZip.Open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\BaleZip.Open"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D7}"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\BaleZip.Open\command"; ValueType: none; Flags: deletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\BaleZip.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BaleZip.exe,0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\BaleZip.Open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\BaleZip.Open"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D7}"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\BaleZip.Open\command"; ValueType: none; Flags: deletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\BaleZip.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BaleZip.exe,0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\BaleZip.Open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\BaleZip.Open"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D7}"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\BaleZip.Open\command"; ValueType: none; Flags: deletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wim\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wim\shell\BaleZip.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BaleZip.exe,0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wim\shell\BaleZip.Open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wim\shell\BaleZip.Open"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D7}"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.wim\shell\BaleZip.Open\command"; ValueType: none; Flags: deletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.001\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.001\shell\BaleZip.Open"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BaleZip.exe,0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.001\shell\BaleZip.Open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BaleZip.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.001\shell\BaleZip.Open"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{{D72168A8-2870-49C3-B201-1A0679FD53D7}"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.001\shell\BaleZip.Open\command"; ValueType: none; Flags: deletekey

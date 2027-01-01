@@ -44,7 +44,11 @@
   - **打开入口**：点「打开压缩包」默认弹自己的路径输入框（可粘贴路径、自动读剪贴板），
     「浏览…」才调系统文件对话框。因为 `FileOpenPicker` 属于 Explorer 的 shell 命名空间，
     选中超大 ZIP64 时会同步读取属性 / 缩略图 / 预览处理器，实测能把资源管理器卡几分钟；
-    命令行 `BaleZip.exe "路径"`、拖进窗口、右键「Open with BaleZip」同样绕开这一层
+    命令行 `BaleZip.exe "路径"`、拖进窗口、右键「使用 BaleZip 打开」同样绕开这一层
+  - **右键入口（v1.0.47）**：顶层右键项改由 COM `ExplorerCommandHandler` 直接 `CreateProcessW`
+    启动 `--open`，不再经 `ShellExecuteEx`。静态 verb 会在 Explorer UI 线程同步解析目标文件、
+    弹确认并等待，实测调用线程阻塞 90 秒以上（连 1 KB 小包也卡），大包更要等分钟余；
+    现在这条路径与「应用内最近打开」实测秒开完全一致
   - 边界：加密包、非 ZIP 格式、特殊压缩方法、多卷与全量解压仍由 7-Zip 内核处理；
     Windows shell 层（zipfldr / 属性 handler / 第三方扩展 / 实时防护）自身造成的卡顿
     不在本项目可修范围，只能靠上面的入口绕开

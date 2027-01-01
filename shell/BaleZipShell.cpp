@@ -23,6 +23,14 @@
 static const CLSID CLSID_BaleZipShell =
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD6 } };
 
+// {D72168A8-2870-49C3-B201-1A0679FD53D7}
+// ExplorerCommandHandler for the top-level "Open with BaleZip" verb. Explorer
+// calls IExplorerCommand::Invoke directly (CreateProcessW in this DLL) instead
+// of going through ShellExecuteEx, which synchronously blocks explorer.exe on
+// large archives before the application process even starts.
+static const CLSID CLSID_BaleZipOpenVerb =
+    { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD7 } };
+
 // Stable canonical names: 0 = parent, 1..6 = subcommands.
 static const GUID kCommandGuids[7] = {
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD6 } },
@@ -297,8 +305,11 @@ public:
         if (!pCmdState) return E_POINTER;
         // Only surface the open command for archive files; other file types keep
         // the five compress/checksum commands and never see a dead "open" entry.
+        // A verb registered under SystemFileAssociations\.<ext> is already
+        // filtered by Explorer to that extension, so a NULL selection (some
+        // ExplorerCommandHandler call sites) must not hide the entry.
         *pCmdState = _id == 6
-            ? (FirstArchivePath(items).empty() ? ECS_HIDDEN : ECS_ENABLED)
+            ? (!items || !FirstArchivePath(items).empty() ? ECS_ENABLED : ECS_HIDDEN)
             : ECS_ENABLED;
         return S_OK;
     }
@@ -392,7 +403,7 @@ STDMETHODIMP CCommand::EnumSubCommands(IEnumExplorerCommand** ppEnum)
 class CClassFactory : public IClassFactory
 {
 public:
-    CClassFactory() : _ref(1) { InterlockedIncrement(&g_dllRef); }
+    explicit CClassFactory(REFCLSID clsid) : _clsid(clsid), _ref(1) { InterlockedIncrement(&g_dllRef); }
     ~CClassFactory() { InterlockedDecrement(&g_dllRef); }
 
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
@@ -417,7 +428,10 @@ public:
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
         if (pUnkOuter) return CLASS_E_NOAGGREGATION;
-        CCommand* c = new (std::nothrow) CCommand(0);
+        // CLSID_BaleZipShell -> parent command with the six subcommands;
+        // CLSID_BaleZipOpenVerb -> the single "--open" command (id 6).
+        CCommand* c = new (std::nothrow) CCommand(
+            IsEqualCLSID(_clsid, CLSID_BaleZipOpenVerb) ? 6 : 0);
         if (!c) return E_OUTOFMEMORY;
         const HRESULT hr = c->QueryInterface(riid, ppv);
         c->Release();
@@ -431,6 +445,7 @@ public:
     }
 
 private:
+    CLSID _clsid;
     volatile LONG _ref;
 };
 
@@ -448,8 +463,9 @@ extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void**
 {
     if (!ppv) return E_POINTER;
     *ppv = nullptr;
-    if (!IsEqualCLSID(rclsid, CLSID_BaleZipShell)) return CLASS_E_CLASSNOTAVAILABLE;
-    CClassFactory* f = new (std::nothrow) CClassFactory();
+    if (!IsEqualCLSID(rclsid, CLSID_BaleZipShell) &&
+        !IsEqualCLSID(rclsid, CLSID_BaleZipOpenVerb)) return CLASS_E_CLASSNOTAVAILABLE;
+    CClassFactory* f = new (std::nothrow) CClassFactory(rclsid);
     if (!f) return E_OUTOFMEMORY;
     const HRESULT hr = f->QueryInterface(riid, ppv);
     f->Release();
