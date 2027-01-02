@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using WinRT.Interop;
 
 namespace BaleZip;
@@ -107,6 +108,25 @@ public partial class App : Application
     internal static string SelfTest()
     {
         var lines = new List<string> { "window bounds:" };
+        var lightOk = TryGetThemeResource(Application.Current.Resources, "Light", "TextFillColorSecondary", out var lc);
+        var darkOk = TryGetThemeResource(Application.Current.Resources, "Default", "TextFillColorSecondary", out var dc);
+        var brushesDiffer = lc is Windows.UI.Color lcol && dc is Windows.UI.Color dcol && lcol != dcol;
+        lines.Add($"theme colors: light={lightOk} ({lc}) dark={darkOk} ({dc}) differs={brushesDiffer}");
+        if (!lightOk || !darkOk || !brushesDiffer)
+            throw new InvalidOperationException("Theme dictionary lookup failed");
+        foreach (var brush in new[]
+                 {
+                     "TextFillColorSecondaryBrush", "TextFillColorPrimaryBrush",
+                     "DividerStrokeColorDefaultBrush", "ControlFillColorDefaultBrush",
+                     "ControlFillColorSecondaryBrush"
+                 })
+        {
+            var foundLight = TryGetThemeResource(Application.Current.Resources, "Light", brush[..^"Brush".Length], out _);
+            var foundDark = TryGetThemeResource(Application.Current.Resources, "Default", brush[..^"Brush".Length], out _);
+            if (!foundLight || !foundDark)
+                throw new InvalidOperationException($"Missing theme color for {brush}");
+        }
+        lines.Add("theme colors all-keys: ok");
         var cases = new (string Name, int WorkW, int WorkH, int Dpi, bool Exact)[]
         {
             ("4k150", 3840, 2100, 144, true),
@@ -132,6 +152,73 @@ public partial class App : Application
         return string.Join(Environment.NewLine, lines);
     }
 
+    /// <summary>当前生效的主题：0 跟随系统 / 1 浅色 / 2 深色。只读查询，不改系统设置。</summary>
+    internal static ElementTheme CurrentRequestedTheme => AppSettings.Current.Theme switch
+    {
+        1 => ElementTheme.Light,
+        2 => ElementTheme.Dark,
+        _ => IsSystemDark() ? ElementTheme.Dark : ElementTheme.Light
+    };
+
+    /// <summary>只读查询系统主题，不修改任何系统设置。</summary>
+    internal static bool IsSystemDark()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
+        }
+        catch { return false; }
+    }
+
+    internal static void ApplyTheme(FrameworkElement root) => root.RequestedTheme = CurrentRequestedTheme;
+
+    /// <summary>
+    /// 从 WinUI 主题字典按当前明暗取色并构造笔刷。
+    /// 不能直接用 Application.Current.Resources[key]：WinUI 3 在代码里这样取笔刷永远返回浅色版本，
+    /// 深色模式下的辅助文字会变成深灰、几乎看不清（microsoft-ui-xaml#7663）。
+    /// 主题字典里的 Color 资源是各主题独立定值，按 Light / Default（深色）取色即可。
+    /// </summary>
+    private static readonly Dictionary<(ElementTheme, string), Brush> ThemeBrushCache = new();
+
+    internal static Brush ThemeBrush(string brushKey)
+    {
+        var theme = CurrentRequestedTheme;
+        lock (ThemeBrushCache)
+            if (ThemeBrushCache.TryGetValue((theme, brushKey), out var cached)) return cached;
+
+        // WinUI 3 的 XamlControlsResources 用 Default 表示深色、Light 表示浅色（没有 Dark 键）。
+        var themeName = theme == ElementTheme.Dark ? "Default" : "Light";
+        var colorKey = brushKey.EndsWith("Brush", StringComparison.Ordinal)
+            ? brushKey[..^"Brush".Length] : brushKey;
+        Brush? result = null;
+        if (TryGetThemeResource(Application.Current.Resources, themeName, colorKey, out var value)
+            && value is Windows.UI.Color color) result = new SolidColorBrush(color);
+        if (result is null
+            && TryGetThemeResource(Application.Current.Resources, themeName, brushKey, out var brushValue)
+            && brushValue is Brush brush) result = brush;
+        result ??= Application.Current.Resources[brushKey] as Brush
+            ?? new SolidColorBrush(Microsoft.UI.Colors.Gray);
+        lock (ThemeBrushCache) ThemeBrushCache[(theme, brushKey)] = result;
+        return result;
+    }
+
+    private static bool TryGetThemeResource(ResourceDictionary dict, string themeName, string key, out object? value)
+    {
+        if (dict.ThemeDictionaries.TryGetValue(themeName, out var themed)
+            && themed is ResourceDictionary themeDict
+            && themeDict.ContainsKey(key))
+        {
+            value = themeDict[key];
+            return true;
+        }
+        foreach (var merged in dict.MergedDictionaries)
+            if (TryGetThemeResource(merged, themeName, key, out value)) return true;
+        value = null;
+        return false;
+    }
+
     public App()
     {
         InitializeComponent();
@@ -143,6 +230,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        AppSettings.Load();
         if (Environment.GetCommandLineArgs().Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)))
         {
             _ = RunSelfTestAsync();

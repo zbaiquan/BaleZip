@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     private (string Verb, IReadOnlyList<string> Paths)? _pendingShell;
     private ChecksumWindow? _checksumWindow;
     private UISettings? _uiSettings;
+    private readonly List<ContentDialog> _activeDialogs = new();
     private DateTime _lastItemClick;
     private const double DefaultSidebarWidth = 202;
     private const double MinSidebarWidth = 160;
@@ -413,7 +414,7 @@ public sealed partial class MainWindow : Window
                     DefaultButton = ContentDialogButton.Close,
                     XamlRoot = RootGrid.XamlRoot
                 };
-                if (await fail.ShowAsync() == ContentDialogResult.Primary)
+                if (await ShowThemedAsync(fail) == ContentDialogResult.Primary)
                     OpenExplorerFolder(outputDir);
                 SetBusy(false, "解压失败");
                 return;
@@ -436,7 +437,7 @@ public sealed partial class MainWindow : Window
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = RootGrid.XamlRoot
             };
-            if (await done.ShowAsync() == ContentDialogResult.Primary)
+            if (await ShowThemedAsync(done) == ContentDialogResult.Primary)
                 OpenExplorerFolder(outputDir);
             SetBusy(false, "解压完成");
         }
@@ -536,7 +537,7 @@ public sealed partial class MainWindow : Window
             Text = $"目标文件夹：{outputDir}",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
         });
         stack.Children.Add(new TextBlock
         {
@@ -553,7 +554,7 @@ public sealed partial class MainWindow : Window
                 Text = "· " + item.DisplayName,
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
             });
         }
         if (all.Count > 4)
@@ -561,7 +562,7 @@ public sealed partial class MainWindow : Window
             {
                 Text = $"… 等共 {all.Count} 项",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
             });
         if (all.Count > 1)
             list.Children.Add(new TextBlock
@@ -614,7 +615,7 @@ public sealed partial class MainWindow : Window
         };
         dialog.Resources["ContentDialogMinWidth"] = 520.0;
         dialog.Resources["ContentDialogMaxWidth"] = 520.0;
-        await dialog.ShowAsync();
+        await ShowThemedAsync(dialog);
         return (choice, applyAllBox?.IsChecked == true);
     }
 
@@ -783,7 +784,7 @@ public sealed partial class MainWindow : Window
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Content = new Border
                 {
-                    Background = (Brush)Application.Current.Resources["ControlFillColorDefaultBrush"],
+                    Background = App.ThemeBrush("ControlFillColorDefaultBrush"),
                     Padding = new Thickness(12),
                     Child = new TextBlock
                     {
@@ -814,7 +815,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "关闭",
             DefaultButton = ContentDialogButton.Close
         };
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        return await ShowThemedAsync(dialog) == ContentDialogResult.Primary;
     }
 
     private static IReadOnlyList<string>? BuildExcludePatterns()
@@ -840,7 +841,7 @@ public sealed partial class MainWindow : Window
     {
         if (_busy || inputs.Count == 0) return;
         var dialog = BuildCreateDialog(inputs, suggestedName);
-        var choice = await dialog.ShowAsync();
+        var choice = await ShowThemedAsync(dialog);
         if (choice != ContentDialogResult.Primary) return;
 
         // 以对话框里增删后的列表为准，而不是最初传入的选中项。
@@ -914,7 +915,7 @@ public sealed partial class MainWindow : Window
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = RootGrid.XamlRoot
             };
-            if (await done.ShowAsync() == ContentDialogResult.Primary)
+            if (await ShowThemedAsync(done) == ContentDialogResult.Primary)
                 await OpenArchiveAsync(archivePath, password);
         }
         catch (Exception ex)
@@ -1173,7 +1174,7 @@ public sealed partial class MainWindow : Window
             XamlRoot = RootGrid.XamlRoot
         };
         if (made.Count == 1) done.PrimaryButtonText = "打开压缩包";
-        var choice = await done.ShowAsync();
+        var choice = await ShowThemedAsync(done);
         if (made.Count == 1 && choice == ContentDialogResult.Primary)
             await OpenArchiveAsync(made[0]);
     }
@@ -1269,7 +1270,7 @@ public sealed partial class MainWindow : Window
             Text = "添加文件到压缩文件（右键菜单带入的选中项已自动填好，可增删）",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
         });
 
         var list = new ListView
@@ -1279,7 +1280,7 @@ public sealed partial class MainWindow : Window
             DisplayMemberPath = "Name",
             SelectionMode = ListViewSelectionMode.Extended,
             BorderThickness = new Thickness(1),
-            BorderBrush = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"]
+            BorderBrush = App.ThemeBrush("DividerStrokeColorDefaultBrush")
         };
         left.Children.Add(list);
 
@@ -1287,7 +1288,7 @@ public sealed partial class MainWindow : Window
         {
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
         };
         left.Children.Add(pathText);
 
@@ -1390,7 +1391,7 @@ public sealed partial class MainWindow : Window
                 Text = "留空则不加密，请务必记牢密码",
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
             } }
         });
 
@@ -1459,7 +1460,7 @@ public sealed partial class MainWindow : Window
             Content = box,
             XamlRoot = RootGrid.XamlRoot
         };
-        var result = await dialog.ShowAsync();
+        var result = await ShowThemedAsync(dialog);
         if (result != ContentDialogResult.Primary) return (false, null);
         if (confirmBox is not null && pwd.Password != confirmBox.Password)
         {
@@ -1471,20 +1472,20 @@ public sealed partial class MainWindow : Window
 
     private async Task ShowInfoAsync(string title, string message)
     {
-        await new ContentDialog
+        await ShowThemedAsync(new ContentDialog
         {
             Title = title, Content = message, CloseButtonText = "好",
             XamlRoot = RootGrid.XamlRoot
-        }.ShowAsync();
+        });
     }
 
     private async Task ShowErrorAsync(string title, string message)
     {
-        await new ContentDialog
+        await ShowThemedAsync(new ContentDialog
         {
             Title = title, Content = message, CloseButtonText = "知道了",
             XamlRoot = RootGrid.XamlRoot
-        }.ShowAsync();
+        });
     }
 
     private void InitializePicker(object picker)
@@ -1535,7 +1536,7 @@ public sealed partial class MainWindow : Window
             Content = box,
             XamlRoot = RootGrid.XamlRoot
         };
-        var choice = await dialog.ShowAsync();
+        var choice = await ShowThemedAsync(dialog);
         // 「浏览…」保留原来的系统文件对话框，只是不再是默认路径。
         if (choice == ContentDialogResult.Secondary) { await OpenArchivePickerAsync(); return; }
         if (choice != ContentDialogResult.Primary) return;
@@ -1811,7 +1812,6 @@ public sealed partial class MainWindow : Window
 
     private void InitializeShellCommands()
     {
-        AppSettings.Load();
         ApplyAll();
         LoadRecentHistory();
         SetupAccelerators();
@@ -1845,18 +1845,6 @@ public sealed partial class MainWindow : Window
 
     private void FocusSearch() => SearchBox.Focus(FocusState.Programmatic);
 
-    /// <summary>只读查询系统主题，不修改任何系统设置。</summary>
-    private static bool IsSystemDark()
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
-        }
-        catch { return false; }
-    }
-
     private void HookSystemTheme()
     {
         try
@@ -1872,19 +1860,26 @@ public sealed partial class MainWindow : Window
 
     private void ApplyTheme(bool animate = false)
     {
-        var theme = AppSettings.Current.Theme switch
-        {
-            1 => ElementTheme.Light,
-            2 => ElementTheme.Dark,
-            _ => IsSystemDark() ? ElementTheme.Dark : ElementTheme.Light
-        };
+        var theme = App.CurrentRequestedTheme;
         RootGrid.RequestedTheme = theme;
+        // 弹窗挂在独立的 PopupRoot 下，不会继承 RootGrid.RequestedTheme，必须逐个同步。
+        foreach (var dialog in _activeDialogs) dialog.RequestedTheme = theme;
 
         var dark = theme == ElementTheme.Dark;
         var label = dark ? "切到浅色" : "切到深色";
         ToolTipService.SetToolTip(ThemeButton, label);
         AutomationProperties.SetName(ThemeButton, label);
         UpdateThemeIcon(dark, animate);
+    }
+
+    /// <summary>统一弹出 ContentDialog：绑定 XamlRoot 并显式套用当前主题，关闭后自动取消跟踪。</summary>
+    private async Task<ContentDialogResult> ShowThemedAsync(ContentDialog dialog)
+    {
+        dialog.XamlRoot = RootGrid.XamlRoot;
+        dialog.RequestedTheme = RootGrid.RequestedTheme;
+        _activeDialogs.Add(dialog);
+        try { return await dialog.ShowAsync(); }
+        finally { _activeDialogs.Remove(dialog); }
     }
 
     // ---- 日月主题图标：形态变形 + 点击/悬停微交互 ----------------------
@@ -1986,7 +1981,7 @@ public sealed partial class MainWindow : Window
     {
         var s = AppSettings.Current;
         item.BorderThickness = s.ShowGridLines ? new Thickness(0, 0, 0, 0.5) : new Thickness(0);
-        item.BorderBrush = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"];
+        item.BorderBrush = App.ThemeBrush("DividerStrokeColorDefaultBrush");
         item.HorizontalContentAlignment = s.FullRowSelect ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
     }
 
@@ -2130,7 +2125,7 @@ public sealed partial class MainWindow : Window
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = RootGrid.XamlRoot
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await ShowThemedAsync(dialog) != ContentDialogResult.Primary) return;
         _recentArchives.Clear();
         AppSettings.Current.RecentFiles.Clear();
         AppSettings.Save();
@@ -2148,7 +2143,7 @@ public sealed partial class MainWindow : Window
     {
         SetCursor(LoadCursor(IntPtr.Zero, IdcSizeWe));
         if (sender is Border splitter)
-            splitter.Background = (Brush)Application.Current.Resources["ControlFillColorSecondaryBrush"];
+            splitter.Background = App.ThemeBrush("ControlFillColorSecondaryBrush");
     }
 
     private void OnSplitterPointerExited(object sender, PointerRoutedEventArgs e)
@@ -2412,7 +2407,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var secondary = App.ThemeBrush("TextFillColorSecondaryBrush");
         var panel = new StackPanel { Spacing = 8, MinWidth = 400 };
         panel.Children.Add(new TextBlock
         {
@@ -2452,13 +2447,13 @@ public sealed partial class MainWindow : Window
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootGrid.XamlRoot
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await ShowThemedAsync(dialog) == ContentDialogResult.Primary)
             await DownloadAndInstallAsync(info);
     }
 
     private async Task DownloadAndInstallAsync(UpdateInfo info)
     {
-        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var secondary = App.ThemeBrush("TextFillColorSecondaryBrush");
         var bar = new ProgressBar { Minimum = 0, Maximum = 100, Width = 380, Value = 0 };
         var label = new TextBlock { Text = "准备下载…", FontSize = 12, Foreground = secondary };
         var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
@@ -2497,7 +2492,7 @@ public sealed partial class MainWindow : Window
             catch (Exception ex) { error = ex.Message; }
             dialog.Hide();
         };
-        await dialog.ShowAsync();
+        await ShowThemedAsync(dialog);
 
         if (file is null)
         {
@@ -2525,7 +2520,7 @@ public sealed partial class MainWindow : Window
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootGrid.XamlRoot
         };
-        if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+        if (await ShowThemedAsync(confirm) != ContentDialogResult.Primary)
         {
             await ShowInfoAsync("更新已取消", $"安装包已保存到：\n{file}\n可稍后手动运行。");
             return;
@@ -2553,7 +2548,7 @@ public sealed partial class MainWindow : Window
             Text = description,
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
         });
         return panel;
     }
@@ -2589,7 +2584,7 @@ public sealed partial class MainWindow : Window
                     : Microsoft.UI.Text.FontWeights.Normal,
                 Foreground = warn
                     ? new SolidColorBrush(Colors.OrangeRed)
-                    : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                    : App.ThemeBrush("TextFillColorSecondaryBrush")
             };
             Grid.SetColumn(text, i);
             grid.Children.Add(text);
@@ -2604,7 +2599,7 @@ public sealed partial class MainWindow : Window
             Text = "只读展示系统里各扩展名当前的默认应用。此页不修改任何设置，也不会替你设为默认应用。",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
         });
 
         var buttonRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -2624,7 +2619,7 @@ public sealed partial class MainWindow : Window
         {
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
         };
         panel.Children.Add(summary);
         var list = new StackPanel();
@@ -2668,6 +2663,18 @@ public sealed partial class MainWindow : Window
         var s = AppSettings.Current;
         // JSON 快照整体回滚：设置项变多后不再逐字段手工还原，避免漏掉任何开关。
         var snapshot = JsonSerializer.Serialize(s);
+        // 在代码里显式赋值的辅助文字笔刷不会随 ThemeResource 自动更新，切换主题时手动刷新。
+        var secondaryTexts = new List<TextBlock>();
+        TextBlock SecondaryText(string text, double fontSize = 11, TextWrapping wrap = TextWrapping.NoWrap)
+        {
+            var block = new TextBlock
+            {
+                Text = text, FontSize = fontSize, TextWrapping = wrap,
+                Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
+            };
+            secondaryTexts.Add(block);
+            return block;
+        }
 
         var general = new StackPanel { Spacing = 6 };
         var themeBox = new ComboBox { Header = "主题", Width = 220, SelectedIndex = s.Theme };
@@ -2677,6 +2684,8 @@ public sealed partial class MainWindow : Window
             s.Theme = themeBox.SelectedIndex;
             AppSettings.Save();
             ApplyTheme();
+            var brush = App.ThemeBrush("TextFillColorSecondaryBrush");
+            foreach (var block in secondaryTexts) block.Foreground = brush;
         };
         general.Children.Add(themeBox);
         general.Children.Add(MakeSettingRow("Esc 键退出", "无对话框弹出时按 Esc 关闭主窗口。",
@@ -2809,13 +2818,9 @@ public sealed partial class MainWindow : Window
         view.Children.Add(resetSidebar);
 
         view.Children.Add(new TextBlock { Text = "列设置", FontSize = 14, Margin = new Thickness(0, 10, 0, 0) });
-        view.Children.Add(new TextBlock
-        {
-            Text = "勾选文件列表中显示的额外列；「名称」列始终显示，设置随程序重启保留。",
-            FontSize = 11,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
-        });
+        view.Children.Add(SecondaryText(
+            "勾选文件列表中显示的额外列；「名称」列始终显示，设置随程序重启保留。",
+            wrap: TextWrapping.Wrap));
         var columnPanel = new Grid { ColumnSpacing = 16, RowSpacing = 4 };
         for (var c = 0; c < 2; c++) columnPanel.ColumnDefinitions.Add(new ColumnDefinition());
         for (var r = 0; r < 4; r++) columnPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -2843,21 +2848,12 @@ public sealed partial class MainWindow : Window
 
         var advanced = new StackPanel { Spacing = 8 };
         advanced.Children.Add(new TextBlock { Text = "配置文件", FontSize = 14 });
-        advanced.Children.Add(new TextBlock
-        {
-            Text = AppSettings.ConfigPath,
-            FontSize = 11,
-            TextWrapping = TextWrapping.Wrap,
-            IsTextSelectionEnabled = true,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
-        });
-        advanced.Children.Add(new TextBlock
-        {
-            Text = "配置只写在上述路径：安装版写用户本地目录，便携版写程序目录；配置读写不写注册表、不联网。",
-            FontSize = 11,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
-        });
+        var configPathText = SecondaryText(AppSettings.ConfigPath, wrap: TextWrapping.Wrap);
+        configPathText.IsTextSelectionEnabled = true;
+        advanced.Children.Add(configPathText);
+        advanced.Children.Add(SecondaryText(
+            "配置只写在上述路径：安装版写用户本地目录，便携版写程序目录；配置读写不写注册表、不联网。",
+            wrap: TextWrapping.Wrap));
         var openConfig = new Button { Content = "打开配置目录", HorizontalAlignment = HorizontalAlignment.Left };
         openConfig.Click += (_, _) =>
         {
@@ -2937,7 +2933,7 @@ public sealed partial class MainWindow : Window
         dialog.Resources["ContentDialogMinHeight"] = height;
         dialog.Resources["ContentDialogMaxHeight"] = height;
 
-        var result = await dialog.ShowAsync();
+        var result = await ShowThemedAsync(dialog);
         slideIn.Stop();
         if (result != ContentDialogResult.Primary)
         {
@@ -2971,7 +2967,7 @@ public sealed partial class MainWindow : Window
             FontSize = 12,
             IsTextSelectionEnabled = true,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
         });
         var homeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var openHome = new Button { Content = "打开项目主页" };
@@ -2996,7 +2992,7 @@ public sealed partial class MainWindow : Window
             Text = "第三方组件与许可证：随包 THIRD-PARTY-NOTICES.md",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = App.ThemeBrush("TextFillColorSecondaryBrush")
         });
         var license = new Button { Content = "打开许可证文件" };
         license.Click += (_, _) =>
@@ -3008,13 +3004,13 @@ public sealed partial class MainWindow : Window
         };
         panel.Children.Add(license);
 
-        await new ContentDialog
+        await ShowThemedAsync(new ContentDialog
         {
             Title = "关于 BaleZip",
             Content = panel,
             CloseButtonText = "好",
             XamlRoot = RootGrid.XamlRoot
-        }.ShowAsync();
+        });
     }
 
     // 仅 --demo 参数触发：生成示例加密包并在界面中打开，用于无人值守验收

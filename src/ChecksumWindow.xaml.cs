@@ -94,6 +94,7 @@ public sealed partial class ChecksumWindow : Window
     public ChecksumWindow(IEnumerable<string>? initialPaths = null)
     {
         InitializeComponent();
+        App.ApplyTheme(Root);
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -265,7 +266,7 @@ public sealed partial class ChecksumWindow : Window
             // 统一裁切，避免窄列时哈希值溢出到相邻列
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"]
+            Foreground = App.ThemeBrush("TextFillColorPrimaryBrush")
         };
     }
 
@@ -305,7 +306,7 @@ public sealed partial class ChecksumWindow : Window
             RowsPanel.Children.Add(new Border
             {
                 Height = 1,
-                Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"]
+                Background = App.ThemeBrush("DividerStrokeColorDefaultBrush")
             });
         }
         ApplyColumns();

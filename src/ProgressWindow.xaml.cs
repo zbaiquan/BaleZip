@@ -23,6 +23,7 @@ public sealed partial class ProgressWindow : Window
     public ProgressWindow(string operationTitle)
     {
         InitializeComponent();
+        App.ApplyTheme(Root);
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);

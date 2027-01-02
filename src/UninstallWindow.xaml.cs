@@ -19,6 +19,7 @@ public sealed partial class UninstallWindow : Window
     public UninstallWindow()
     {
         InitializeComponent();
+        App.ApplyTheme(Root);
 
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
