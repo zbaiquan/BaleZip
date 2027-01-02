@@ -104,58 +104,58 @@
                         <Grid.Resources>
                             <!-- 浅色 → 深色：太阳收拢淡出，月亮旋转滑入 -->
                             <Storyboard x:Name="ThemeToDarkStoryboard">
-                                <DoubleAnimation Storyboard.TargetName="SunGroup" Storyboard.TargetProperty="Opacity"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup" Storyboard.TargetProperty="Opacity"
                                                  From="1" To="0" Duration="0:0:0.19" />
-                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
                                                  From="1" To="0.35" Duration="0:0:0.24" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
                                                  From="1" To="0.35" Duration="0:0:0.24" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
                                                  From="0" To="-90" Duration="0:0:0.28" EnableDependentAnimation="True">
                                     <DoubleAnimation.EasingFunction>
                                         <CubicEase EasingMode="EaseInOut" />
                                     </DoubleAnimation.EasingFunction>
                                 </DoubleAnimation>
-                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.TranslateX)"
                                                  From="0" To="4" Duration="0:0:0.24" EnableDependentAnimation="True" />
 
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup" Storyboard.TargetProperty="Opacity"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup" Storyboard.TargetProperty="Opacity"
                                                  From="0" To="1" Duration="0:0:0.22" />
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
                                                  From="0.55" To="1" Duration="0:0:0.34" EnableDependentAnimation="True">
                                     <DoubleAnimation.EasingFunction>
                                         <BackEase EasingMode="EaseOut" Amplitude="0.35" />
                                     </DoubleAnimation.EasingFunction>
                                 </DoubleAnimation>
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
                                                  From="0.55" To="1" Duration="0:0:0.34" EnableDependentAnimation="True">
                                     <DoubleAnimation.EasingFunction>
                                         <BackEase EasingMode="EaseOut" Amplitude="0.35" />
                                     </DoubleAnimation.EasingFunction>
                                 </DoubleAnimation>
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
                                                  From="-45" To="0" Duration="0:0:0.34" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.TranslateX)"
                                                  From="-4" To="0" Duration="0:0:0.34" EnableDependentAnimation="True" />
 
-                                <DoubleAnimation Storyboard.TargetName="MoonStars" Storyboard.TargetProperty="Opacity"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonStars" Storyboard.TargetProperty="Opacity"
                                                  From="0" To="1" Duration="0:0:0.26" />
-                                <DoubleAnimation Storyboard.TargetName="MoonStars"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonStars"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
                                                  From="0.3" To="1" Duration="0:0:0.32" EnableDependentAnimation="True">
                                     <DoubleAnimation.EasingFunction>
                                         <BackEase EasingMode="EaseOut" Amplitude="0.35" />
                                     </DoubleAnimation.EasingFunction>
                                 </DoubleAnimation>
-                                <DoubleAnimation Storyboard.TargetName="MoonStars"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonStars"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
                                                  From="0.3" To="1" Duration="0:0:0.32" EnableDependentAnimation="True">
                                     <DoubleAnimation.EasingFunction>
@@ -166,75 +166,75 @@
 
                             <!-- 深色 → 浅色：月亮退场，太阳重新展开 -->
                             <Storyboard x:Name="ThemeToLightStoryboard">
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup" Storyboard.TargetProperty="Opacity"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup" Storyboard.TargetProperty="Opacity"
                                                  From="1" To="0" Duration="0:0:0.17" />
-                                <DoubleAnimation Storyboard.TargetName="MoonStars" Storyboard.TargetProperty="Opacity"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonStars" Storyboard.TargetProperty="Opacity"
                                                  From="1" To="0" Duration="0:0:0.15" />
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
                                                  From="1" To="0.55" Duration="0:0:0.23" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
                                                  From="1" To="0.55" Duration="0:0:0.23" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
                                                  From="0" To="-45" Duration="0:0:0.25" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="MoonGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.TranslateX)"
                                                  From="0" To="-4" Duration="0:0:0.23" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="MoonStars"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonStars"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
                                                  From="1" To="0.3" Duration="0:0:0.21" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="MoonStars"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonStars"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
                                                  From="1" To="0.3" Duration="0:0:0.21" EnableDependentAnimation="True" />
 
-                                <DoubleAnimation Storyboard.TargetName="SunGroup" Storyboard.TargetProperty="Opacity"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup" Storyboard.TargetProperty="Opacity"
                                                  From="0" To="1" Duration="0:0:0.22" />
-                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleX)"
                                                  From="0.35" To="1" Duration="0:0:0.34" EnableDependentAnimation="True">
                                     <DoubleAnimation.EasingFunction>
                                         <BackEase EasingMode="EaseOut" Amplitude="0.35" />
                                     </DoubleAnimation.EasingFunction>
                                 </DoubleAnimation>
-                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.ScaleY)"
                                                  From="0.35" To="1" Duration="0:0:0.34" EnableDependentAnimation="True">
                                     <DoubleAnimation.EasingFunction>
                                         <BackEase EasingMode="EaseOut" Amplitude="0.35" />
                                     </DoubleAnimation.EasingFunction>
                                 </DoubleAnimation>
-                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
                                                  From="-90" To="0" Duration="0:0:0.34" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="SunGroup"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="SunGroup"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.TranslateX)"
                                                  From="4" To="0" Duration="0:0:0.34" EnableDependentAnimation="True" />
                             </Storyboard>
 
                             <!-- 点击反馈：整体旋转一圈 + 柔光扩散 -->
                             <Storyboard x:Name="ThemeBurstStoryboard">
-                                <DoubleAnimation Storyboard.TargetName="ThemeIcon"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="ThemeIcon"
                                                  Storyboard.TargetProperty="(Grid.RenderTransform).(CompositeTransform.Rotation)"
                                                  From="0" To="360" Duration="0:0:0.52" EnableDependentAnimation="True">
                                     <DoubleAnimation.EasingFunction>
                                         <CubicEase EasingMode="EaseInOut" />
                                     </DoubleAnimation.EasingFunction>
                                 </DoubleAnimation>
-                                <DoubleAnimation Storyboard.TargetName="ThemeHalo" Storyboard.TargetProperty="Opacity"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="ThemeHalo" Storyboard.TargetProperty="Opacity"
                                                  From="0.45" To="0" Duration="0:0:0.46" />
-                                <DoubleAnimation Storyboard.TargetName="ThemeHalo"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="ThemeHalo"
                                                  Storyboard.TargetProperty="(Ellipse.RenderTransform).(CompositeTransform.ScaleX)"
                                                  From="0.55" To="1.65" Duration="0:0:0.46" EnableDependentAnimation="True" />
-                                <DoubleAnimation Storyboard.TargetName="ThemeHalo"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="ThemeHalo"
                                                  Storyboard.TargetProperty="(Ellipse.RenderTransform).(CompositeTransform.ScaleY)"
                                                  From="0.55" To="1.65" Duration="0:0:0.46" EnableDependentAnimation="True" />
                             </Storyboard>
 
                             <!-- 深色模式星星轻微闪烁 -->
                             <Storyboard x:Name="ThemeTwinkleStoryboard" RepeatBehavior="Forever" AutoReverse="True">
-                                <DoubleAnimation Storyboard.TargetName="MoonStars" Storyboard.TargetProperty="Opacity"
+                                <DoubleAnimation FillBehavior="Stop" Storyboard.TargetName="MoonStars" Storyboard.TargetProperty="Opacity"
                                                  From="0.55" To="1" Duration="0:0:1.8" BeginTime="0:0:0.45">
                                     <DoubleAnimation.EasingFunction>
                                         <CubicEase EasingMode="EaseInOut" />

@@ -19,7 +19,7 @@
 #   Windows Attachment Manager's "Open File - Security Warning" dialog, shown
 #   for files carrying Zone.Identifier (ZoneId=3) via ShellExecuteEx, waiting
 #   on Explorer's UI thread for a click. BaleZip's COM context-menu entry
-#   launches directly (like 同类压缩软件's 外壳扩展) and does not trigger it.
+#   launches directly from the shell extension and does not trigger it.
 #
 #   This script adds that CLSID to the per-user shell extension block list
 #   (HKCU\...\Shell Extensions\Blocked). No administrator rights are needed,

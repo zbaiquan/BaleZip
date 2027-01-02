@@ -114,9 +114,9 @@ Root: HKA; Subkey: "Software\Classes\BaleZip.Archive\shell\open\command"; ValueT
 ; (Zone.Identifier, ZoneId=3) show the modal "Open File - Security Warning"
 ; dialog on Explorer's UI thread and wait for the user to click, which looks
 ; like Explorer hanging and delays the app by minutes when the dialog is shown.
-; Direct COM invocation is how 同类压缩软件's shell extension (外壳扩展) launches its
-; app and does not trigger that dialog. deletekey removes the old command
-; subkey left by earlier versions on upgrade.
+; Direct COM invocation launches the app from this DLL and does not trigger
+; that dialog (nor the synchronous antivirus pre-scan before it). deletekey
+; removes the old command subkey left by earlier versions on upgrade.
 ; ASCII-only MUIVerb keeps this script pure ASCII + CRLF; the COM command
 ; supplies the localized Chinese title via \x escapes in the C++ DLL.
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\BaleZip.Open"; ValueType: string; ValueName: ""; ValueData: "Open with BaleZip"; Flags: uninsdeletekey

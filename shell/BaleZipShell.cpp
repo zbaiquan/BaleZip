@@ -2,7 +2,7 @@
 //
 // Implements IExplorerCommand + EnumSubCommands so Explorer shows a BaleZip
 // entry with six context-aware quick commands: compression/checksum for ordinary
-// files and folders, extraction/checksum for selected archives (like 同类压缩软件).
+// files and folders, extraction/checksum for selected archives.
 // Registration is done by
 // Inno Setup (Software\Classes\*\shell\BaleZip -> ExplorerCommandHandler), or
 // later by an MSIX sparse package (windows.fileExplorerContextMenus).
@@ -32,8 +32,8 @@ static const CLSID CLSID_BaleZipShell =
 // Mark-of-the-Web (Zone.Identifier, ZoneId=3); ShellExecuteEx asks the
 // Attachment Manager first and shows the modal "Open File - Security Warning"
 // dialog on Explorer's UI thread, which blocks until the user clicks. Direct
-// COM invocation is how 同类压缩软件's own shell extension (外壳扩展) launches its
-// app, and it does not trigger that dialog.
+// COM invocation launches the app from this DLL itself and avoids that dialog
+// and the synchronous antivirus pre-scan that precedes it.
 static const CLSID CLSID_BaleZipOpenVerb =
     { 0xD72168A8, 0x2870, 0x49C3, { 0xB2, 0x01, 0x1A, 0x06, 0x79, 0xFD, 0x53, 0xD7 } };
 
@@ -378,7 +378,7 @@ public:
         if (_id == 0) title = L"BaleZip";
         else if (IsAllArchives(items))
         {
-            // 压缩包模式：与 同类压缩软件 一致，优先给出解压入口。
+            // 压缩包模式：优先给出解压入口。
             const std::wstring stem = ExtractFolderStem(items);
             switch (_id)
             {

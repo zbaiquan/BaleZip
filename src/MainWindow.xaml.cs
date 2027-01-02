@@ -1891,21 +1891,13 @@ public sealed partial class MainWindow : Window
         ThemeBurstStoryboard.Stop();
         ThemeTwinkleStoryboard.Stop();
 
+        // 先把所有被动画驱动的属性写到目标终态（基值）。四个主题故事板的动画都是
+        // FillBehavior="Stop"，结束或中断后都会落回这组基值，避免残留 HoldEnd 让
+        // 太阳透明度已恢复、缩放却仍卡在深色 0.35 之类半变形状态。
+        SetThemeIconBaseState(dark);
+
         if (!animate)
         {
-            SunGroup.Opacity = dark ? 0 : 1;
-            SunTransform.ScaleX = SunTransform.ScaleY = dark ? 0.35 : 1;
-            SunTransform.Rotation = dark ? -90 : 0;
-            SunTransform.TranslateX = dark ? 4 : 0;
-
-            MoonGroup.Opacity = dark ? 1 : 0;
-            MoonTransform.ScaleX = MoonTransform.ScaleY = dark ? 1 : 0.55;
-            MoonTransform.Rotation = dark ? 0 : -45;
-            MoonTransform.TranslateX = dark ? 0 : -4;
-            MoonStars.Opacity = dark ? 1 : 0;
-            MoonStarsTransform.ScaleX = MoonStarsTransform.ScaleY = dark ? 1 : 0.3;
-            ThemeHalo.Opacity = 0;
-            ThemeSpinTransform.Rotation = 0;
             if (dark) ThemeTwinkleStoryboard.Begin();
             return;
         }
@@ -1913,6 +1905,25 @@ public sealed partial class MainWindow : Window
         (dark ? ThemeToDarkStoryboard : ThemeToLightStoryboard).Begin();
         ThemeBurstStoryboard.Begin();
         if (dark) ThemeTwinkleStoryboard.Begin();
+    }
+
+    private void SetThemeIconBaseState(bool dark)
+    {
+        SunGroup.Opacity = dark ? 0 : 1;
+        SunTransform.ScaleX = SunTransform.ScaleY = dark ? 0.35 : 1;
+        SunTransform.Rotation = dark ? -90 : 0;
+        SunTransform.TranslateX = dark ? 4 : 0;
+
+        MoonGroup.Opacity = dark ? 1 : 0;
+        MoonTransform.ScaleX = MoonTransform.ScaleY = dark ? 1 : 0.55;
+        MoonTransform.Rotation = dark ? 0 : -45;
+        MoonTransform.TranslateX = dark ? 0 : -4;
+        MoonStars.Opacity = dark ? 1 : 0;
+        MoonStarsTransform.ScaleX = MoonStarsTransform.ScaleY = dark ? 1 : 0.3;
+
+        ThemeHalo.Opacity = 0;
+        ThemeHaloTransform.ScaleX = ThemeHaloTransform.ScaleY = 1;
+        ThemeSpinTransform.Rotation = 0;
     }
 
     private void OnThemeButtonPointerEntered(object sender, PointerRoutedEventArgs e)
